@@ -1,0 +1,3014 @@
+<!DOCTYPE html>
+<html lang="ru"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0077FF">
+  <title>АвитоПерекуп — Симулятор перекупа</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230077FF'/%3E%3Ctext x='32' y='42' font-family='Arial,sans-serif' font-size='26' font-weight='900' fill='white' text-anchor='middle'%3E%D0%90%D0%9F%3C/text%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #F4F6F9;
+      --card: #FFFFFF;
+      --border: #E5E9F0;
+      --text: #1A1D21;
+      --muted: #64748B;
+      --blue: #0077FF;
+      --blue-hover: #0066E0;
+      --green: #00B956;
+      --green-bg: #ECFDF5;
+      --red: #E11D48;
+      --red-bg: #FFF1F2;
+      --amber: #D97706;
+      --amber-bg: #FFFBEB;
+      --radius: 14px;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    button, input, select, textarea { font-family: inherit; }
+    button { cursor: pointer; border: none; background: none; }
+    .hidden { display: none !important; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 99px; }
+    .no-sb::-webkit-scrollbar { display: none; }
+    .no-sb { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Layout */
+    .app-shell { min-height: 100dvh; display: flex; flex-direction: column; }
+    .container { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 12px; }
+
+    /* Auth Screen */
+    .auth-wrap {
+      min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+      padding: 16px; background: var(--bg);
+    }
+    .auth-card {
+      width: 100%; max-width: 400px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 22px; padding: 28px 24px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+    .logo-box {
+      width: 52px; height: 52px; border-radius: 16px; background: var(--blue); color: #fff;
+      font-weight: 900; font-size: 20px; display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 12px; box-shadow: 0 6px 16px rgba(0, 119, 255, 0.25);
+    }
+    .auth-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 12px; margin: 18px 0;
+    }
+    .auth-tab {
+      padding: 9px; border-radius: 9px; font-weight: 700; font-size: 13px; color: var(--muted);
+      transition: .15s;
+    }
+    .auth-tab.active { background: #fff; color: var(--blue); box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+    .input {
+      width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 11px;
+      padding: 11px 13px; font-size: 14px; color: var(--text); outline: none; transition: .15s;
+    }
+    .input:focus { background: #fff; border-color: var(--blue); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 10px 16px; border-radius: 11px; font-weight: 700; font-size: 13px;
+      transition: .15s; min-height: 40px;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-blue { background: var(--blue); color: #fff; }
+    .btn-blue:hover:not(:disabled) { background: var(--blue-hover); }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-green:hover:not(:disabled) { background: #009e48; }
+    .btn-red { background: var(--red); color: #fff; }
+    .btn-soft { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+    .btn-soft:hover:not(:disabled) { background: #E9EEF5; }
+    .btn-amber { background: #F59E0B; color: #fff; }
+    .btn-dark { background: #111827; color: #fff; }
+    .btn-full { width: 100%; }
+    .btn-sm { padding: 6px 11px; min-height: 32px; font-size: 12px; border-radius: 9px; }
+
+    /* Header */
+    .header {
+      position: sticky; top: 0; z-index: 30; background: #fff; border-bottom: 1px solid var(--border);
+    }
+    .header-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 0;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 10px; background: var(--blue); color: #fff;
+      font-weight: 900; font-size: 14px; display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-name { font-weight: 800; font-size: 16px; letter-spacing: -0.3px; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+    .header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .bal-pill {
+      background: var(--green-bg); border: 1px solid #A7F3D0; color: #047857;
+      padding: 6px 11px; border-radius: 10px; font-weight: 800; font-size: 13px; white-space: nowrap;
+    }
+    .desk-nav {
+      display: none; border-top: 1px solid var(--border); gap: 6px;
+    }
+    .desk-tab {
+      padding: 10px 14px; font-weight: 700; font-size: 13px; color: var(--muted);
+      border-bottom: 2px solid transparent; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .desk-tab.active { color: var(--blue); border-bottom-color: var(--blue); }
+    .badge {
+      background: var(--red); color: #fff; font-size: 10px; font-weight: 800;
+      padding: 1px 6px; border-radius: 99px; min-width: 18px; text-align: center;
+    }
+    .badge-gray { background: #E2E8F0; color: #334155; }
+
+    /* Event & Softlock Banners */
+    .banner {
+      padding: 10px 12px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border);
+    }
+    .banner-blue { background: #EFF6FF; color: #1D4ED8; }
+    .banner-amber { background: var(--amber-bg); color: #92400E; }
+    .banner-inner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+    /* Main */
+    .main { flex: 1; padding: 14px 0 84px; }
+
+    /* Filters */
+    .filter-card {
+      background: #fff; border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 12px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .cats-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+    .cat-btn {
+      padding: 7px 12px; border-radius: 10px; font-size: 12px; font-weight: 600;
+      background: var(--bg); color: #475569; white-space: nowrap;
+    }
+    .cat-btn.active { background: var(--blue); color: #fff; }
+    .filter-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      flex-wrap: wrap; padding-top: 8px; border-top: 1px solid #F1F5F9;
+    }
+
+    /* Market Grid */
+    .market-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+    }
+    .item-card {
+      background: #fff; border: 1px solid var(--border); border-radius: var(--radius);
+      overflow: hidden; display: flex; flex-direction: column; cursor: pointer;
+      transition: .15s; box-shadow: var(--shadow);
+    }
+    .item-card:hover { border-color: #93C5FD; transform: translateY(-1px); }
+    .item-img-wrap { position: relative; aspect-ratio: 4 / 3; background: #F1F5F9; overflow: hidden; }
+    .item-img-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .tag {
+      position: absolute; font-size: 10px; font-weight: 700; padding: 3px 7px; border-radius: 7px;
+    }
+    .tag-cat { top: 7px; left: 7px; background: rgba(255,255,255,0.92); color: #334155; }
+    .tag-deal { bottom: 7px; left: 7px; background: var(--green); color: #fff; }
+    .item-body { padding: 10px; display: flex; flex-direction: column; justify-content: space-between; flex: 1; gap: 6px; }
+    .item-title {
+      font-size: 13px; font-weight: 700; color: var(--blue);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .item-price { font-size: 16px; font-weight: 800; color: var(--text); }
+    .item-price.unaff { color: #94A3B8; }
+    .item-meta { font-size: 11px; color: var(--muted); }
+    .item-seller {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding-top: 6px; border-top: 1px solid #F1F5F9; font-size: 11px;
+    }
+    .av-sm {
+      width: 20px; height: 20px; border-radius: 50%; color: #fff; font-weight: 800;
+      font-size: 9px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .av-md {
+      width: 38px; height: 38px; border-radius: 50%; color: #fff; font-weight: 800;
+      font-size: 13px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+
+    /* Messenger */
+    .msg-shell {
+      background: #fff; border: 1px solid var(--border); border-radius: var(--radius);
+      overflow: hidden; display: flex; height: calc(100dvh - 155px); min-height: 460px;
+    }
+    .msg-sidebar {
+      width: 100%; border-right: 1px solid var(--border); display: flex; flex-direction: column;
+      background: #F9FAFB;
+    }
+    .msg-subtabs { display: flex; gap: 6px; padding: 10px; background: #fff; border-bottom: 1px solid var(--border); }
+    .msg-subtab {
+      flex: 1; padding: 8px; border-radius: 10px; font-size: 12px; font-weight: 700;
+      background: var(--bg); color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .msg-subtab.active { background: var(--blue); color: #fff; }
+    .thread-list { flex: 1; overflow-y: auto; }
+    .thread-item {
+      padding: 11px 12px; border-bottom: 1px solid var(--border); display: flex; gap: 10px;
+      align-items: center; cursor: pointer; transition: .12s;
+    }
+    .thread-item:hover { background: #fff; }
+    .thread-item.active { background: #EFF6FF; }
+    .msg-pane { flex: 1; display: none; flex-direction: column; min-width: 0; background: #fff; }
+    .msg-pane.open { display: flex; }
+    .chat-hdr {
+      padding: 10px 12px; border-bottom: 1px solid var(--border); background: #fff;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .chat-hdr-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .irr-box {
+      background: #F9FAFB; border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px;
+    }
+    .irr-row { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; margin-bottom: 4px; }
+    .irr-track { height: 6px; background: #E2E8F0; border-radius: 99px; overflow: hidden; }
+    .irr-fill { height: 100%; border-radius: 99px; transition: width .25s, background .25s; }
+    .deal-bar {
+      padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    .chat-msgs {
+      flex: 1; overflow-y: auto; padding: 12px; background: #F9FAFB;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .bubble-row { display: flex; }
+    .bubble-row.me { justify-content: flex-end; }
+    .bubble-row.them { justify-content: flex-start; }
+    .bubble {
+      max-width: 82%; padding: 9px 13px; border-radius: 16px; font-size: 13.5px; word-break: break-word;
+    }
+    .bubble.me { background: var(--blue); color: #fff; border-bottom-right-radius: 4px; }
+    .bubble.them { background: #fff; color: var(--text); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .bubble.sys {
+      max-width: 92%; margin: 0 auto; background: #FEF3C7; color: #92400E;
+      font-size: 12px; font-weight: 600; text-align: center; border-radius: 10px; padding: 6px 10px;
+    }
+    .typing-wrap { padding: 4px 12px 8px; background: #F9FAFB; }
+    .typing-pill {
+      display: inline-flex; align-items: center; gap: 5px; background: #fff;
+      border: 1px solid var(--border); padding: 6px 11px; border-radius: 14px; font-size: 12px; color: var(--muted);
+    }
+    .dot {
+      width: 6px; height: 6px; border-radius: 50%; background: #94A3B8;
+      animation: bounceDot 1.2s infinite ease-in-out both;
+    }
+    .dot:nth-child(2) { animation-delay: .15s; }
+    .dot:nth-child(3) { animation-delay: .3s; }
+    @keyframes bounceDot { 0%,80%,100% { transform: scale(.6); opacity: .4; } 40% { transform: scale(1); opacity: 1; } }
+    .quick-row {
+      display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto; border-top: 1px solid var(--border); background: #fff;
+    }
+    .quick-btn {
+      flex-shrink: 0; padding: 6px 11px; border-radius: 99px; font-size: 12px; font-weight: 600;
+      background: var(--bg); border: 1px solid var(--border); color: #334155;
+    }
+    .quick-btn.danger { background: var(--red-bg); border-color: #FECDD3; color: var(--red); }
+    .chat-form {
+      display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); background: #fff;
+    }
+
+    /* Inventory & Profile */
+    .card {
+      background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px;
+      box-shadow: var(--shadow);
+    }
+    .inv-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+    .stat-val { font-size: 20px; font-weight: 800; margin-top: 4px; }
+
+    /* Admin Header */
+    .admin-hdr { background: #0F172A; color: #fff; border-bottom: 1px solid #1E293B; }
+    .admin-tab {
+      padding: 10px 14px; font-size: 13px; font-weight: 700; color: #94A3B8;
+      border-bottom: 2px solid transparent; white-space: nowrap;
+    }
+    .admin-tab.active { color: #FBBF24; border-bottom-color: #FBBF24; }
+    .admin-tools {
+      padding: 8px 12px; background: #FFFBEB; border-bottom: 1px solid #FDE68A;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px;
+    }
+
+    /* Mobile Bottom Nav */
+    .mob-nav {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+      background: #fff; border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px;
+    }
+    .mob-tab {
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      padding: 4px; font-size: 10px; font-weight: 700; color: var(--muted); position: relative;
+    }
+    .mob-tab.active { color: var(--blue); }
+    .mob-tab .ico { font-size: 18px; line-height: 1.1; }
+    .mob-badge { position: absolute; top: 2px; right: 22%; }
+
+    /* Modals */
+    .modal-bg {
+      position: fixed; inset: 0; z-index: 50; background: rgba(15, 23, 42, 0.55);
+      display: flex; align-items: center; justify-content: center; padding: 12px;
+    }
+    .modal-box {
+      background: #fff; border: 1px solid var(--border); border-radius: 18px;
+      width: 100%; max-width: 540px; max-height: 90dvh; overflow-y: auto;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.2);
+    }
+
+    /* Toast */
+    .toast-box {
+      position: fixed; bottom: 76px; right: 12px; z-index: 80;
+      display: flex; flex-direction: column; gap: 8px; max-width: 300px; pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto; padding: 10px 14px; border-radius: 12px; color: #fff;
+      font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0,0,0,0.16);
+    }
+
+    /* Responsive Desktop */
+    @media (min-width: 768px) {
+      .desk-nav { display: flex; }
+      .mob-nav { display: none; }
+      .main { padding-bottom: 24px; }
+      .market-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+      .inv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stats-grid { grid-template-columns: repeat(4, 1fr); }
+      .msg-sidebar { width: 320px; flex-shrink: 0; }
+      .msg-pane { display: flex; }
+      .toast-box { bottom: 16px; }
+    }
+    @media (min-width: 1080px) {
+      .market-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== 1. ЭКРАН ВХОДА И РЕГИСТРАЦИИ ==================== -->
+  <section id="auth-screen" class="auth-wrap">
+    <div class="auth-card">
+      <div class="logo-box">АП</div>
+      <h1 style="text-align:center;font-size:22px;font-weight:900;">Вход в АвитоПерекуп</h1>
+      <p style="text-align:center;font-size:12.5px;color:var(--muted);margin-top:4px;">Торгуйся, находи скрытые дефекты, чини и зарабатывай!</p>
+
+      <div class="auth-tabs">
+        <button type="button" id="auth-tab-login" class="auth-tab active" onclick="setAuthMode('login')">Вход</button>
+        <button type="button" id="auth-tab-reg" class="auth-tab" onclick="setAuthMode('register')">Регистрация</button>
+      </div>
+
+      <form onsubmit="handleAuth(event)">
+        <div class="field">
+          <label>Ваш никнейм</label>
+          <input id="auth-nick" class="input" type="text" required="" maxlength="28" placeholder="Например: Максим">
+        </div>
+        <div class="field">
+          <label>Пароль</label>
+          <input id="auth-pass" class="input" type="password" required="" maxlength="32" placeholder="Введите пароль">
+        </div>
+        <div id="auth-city-field" class="field hidden">
+          <label>Город</label>
+          <input id="auth-city" class="input" type="text" maxlength="24" value="Москва">
+        </div>
+        <p id="auth-err" class="hidden" style="color:var(--red);background:var(--red-bg);padding:8px 10px;border-radius:9px;font-size:12px;font-weight:600;margin-bottom:10px;"></p>
+        <button id="auth-btn" type="submit" class="btn btn-blue btn-full">Войти</button>
+      </form>
+      <p style="text-align:center;font-size:11.5px;color:var(--muted);margin-top:14px;">Стартовый капитал для новичков — <b style="color:var(--green);">2 000 ₽</b></p>
+    </div>
+  </section>
+
+  <!-- ==================== 2. ПРИЛОЖЕНИЕ ИГРОКА ==================== -->
+  <div id="player-app" class="app-shell hidden">
+    <header class="header">
+      <div class="container">
+        <div class="header-top">
+          <div class="brand" onclick="switchTab('market')">
+            <div class="brand-icon">АП</div>
+            <div>
+              <div class="brand-name">АвитоПерекуп</div>
+              <div class="brand-sub">День <span id="hdr-day">1</span> • ★ <span id="hdr-rating">5.0</span> • <span id="hdr-rank">Новичок</span></div>
+            </div>
+          </div>
+          <div class="header-actions">
+            <div id="hdr-bal" class="bal-pill">2 000 ₽</div>
+            <button class="btn btn-blue btn-sm" onclick="nextDay()">День +1</button>
+            <button id="btn-sound" class="btn btn-soft btn-sm" onclick="toggleSound()" title="Звук">🔊</button>
+            <button class="btn btn-soft btn-sm" onclick="logout()" title="Выйти">Выйти</button>
+          </div>
+        </div>
+        <nav class="desk-nav">
+          <button id="dt-market" class="desk-tab active" onclick="switchTab('market')">🏪 Лента</button>
+          <button id="dt-messages" class="desk-tab" onclick="switchTab('messages')">💬 Чаты <span id="dt-unread" class="badge hidden">0</span></button>
+          <button id="dt-inventory" class="desk-tab" onclick="switchTab('inventory')">📦 Склад <span id="dt-inv" class="badge badge-gray">0</span></button>
+          <button id="dt-profile" class="desk-tab" onclick="switchTab('profile')">👤 Профиль</button>
+        </nav>
+      </div>
+    </header>
+
+    <div id="event-banner" class="banner banner-blue hidden">
+      <div class="container banner-inner">
+        <span id="event-text"></span>
+      </div>
+    </div>
+
+    <div id="softlock-banner" class="banner banner-amber hidden">
+      <div class="container banner-inner">
+        <span>🛵 Закончились деньги и склад пуст? Подработайте курьером!</span>
+        <button class="btn btn-amber btn-sm" onclick="doCourier()">Подработка (+1 200 ₽)</button>
+      </div>
+    </div>
+
+    <main class="main">
+      <div class="container">
+        <!-- ЛЕНТА -->
+        <section id="view-market">
+          <div class="filter-card">
+            <input id="search-inp" class="input" type="text" oninput="renderMarket()" placeholder="Поиск: iPhone, Priora, Kugoo, гараж...">
+            <div id="cat-row" class="cats-row no-sb"></div>
+            <div class="filter-row">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <label style="display:inline-flex;align-items:center;gap:6px;background:var(--green-bg);color:#047857;padding:6px 10px;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="flt-aff" onchange="renderMarket()"> По карману
+                </label>
+                <select id="flt-sort" onchange="renderMarket()" class="input" style="width:auto;padding:6px 10px;font-size:12px;font-weight:600;">
+                  <option value="default">По умолчанию</option>
+                  <option value="asc">Сначала дешёвые</option>
+                  <option value="desc">Сначала дорогие</option>
+                  <option value="deal">Ниже рынка</option>
+                </select>
+              </div>
+              <span id="market-cnt" style="font-size:12px;color:var(--muted);font-weight:600;"></span>
+            </div>
+          </div>
+          <div id="market-grid" class="market-grid"></div>
+        </section>
+
+        <!-- ЧАТЫ -->
+        <section id="view-messages" class="hidden">
+          <div class="msg-shell">
+            <div id="msg-sidebar" class="msg-sidebar">
+              <div class="msg-subtabs">
+                <button id="st-sellers" class="msg-subtab active" onclick="setMsgSub('sellers')">Покупаю <span id="st-s-cnt" class="badge hidden">0</span></button>
+                <button id="st-buyers" class="msg-subtab" onclick="setMsgSub('buyers')">Мне пишут <span id="st-b-cnt" class="badge hidden">0</span></button>
+              </div>
+              <div id="thread-list" class="thread-list"></div>
+            </div>
+            <div id="msg-pane" class="msg-pane">
+              <div id="msg-empty" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--muted);">
+                <div style="font-size:36px;margin-bottom:8px;">💬</div>
+                <b style="color:var(--text);">Выберите диалог</b>
+                <p style="font-size:12px;max-width:260px;margin-top:4px;">Напишите продавцу из ленты для торга или выставите купленный товар со склада.</p>
+              </div>
+              <div id="msg-active" class="hidden" style="display:flex;flex-direction:column;height:100%;">
+                <div class="chat-hdr">
+                  <div class="chat-hdr-top">
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                      <button class="btn btn-soft btn-sm" id="mob-back-btn" onclick="closeMobileChat()" style="padding:4px 9px;">← Назад</button>
+                      <div id="chat-peer" style="display:flex;align-items:center;gap:8px;min-width:0;"></div>
+                    </div>
+                    <button class="btn btn-soft btn-sm" onclick="openPeerProfile()">Профиль</button>
+                  </div>
+                  <div class="irr-box">
+                    <div class="irr-row">
+                      <span>Настроение: <b id="irr-lbl" style="color:var(--green);">Спокоен 😌</b></span>
+                      <span id="irr-pct">0%</span>
+                    </div>
+                    <div class="irr-track"><div id="irr-fill" class="irr-fill" style="width:0%;background:var(--green);"></div></div>
+                  </div>
+                </div>
+                <div id="deal-bar" class="deal-bar"></div>
+                <div id="chat-msgs" class="chat-msgs"></div>
+                <div id="typing-box" class="typing-wrap hidden">
+                  <div class="typing-pill"><span>Печатает</span><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+                </div>
+                <div id="blocked-bar" class="hidden" style="padding:10px;background:var(--red-bg);color:var(--red);text-align:center;font-size:12px;font-weight:700;border-top:1px solid #FECDD3;">
+                  ⛔ Собеседник добавил вас в чёрный список.
+                </div>
+                <div id="quick-row" class="quick-row no-sb"></div>
+                <form class="chat-form" onsubmit="sendPlayerMsg(event)">
+                  <input id="chat-inp" class="input" type="text" autocomplete="off" placeholder="Напишите сообщение...">
+                  <button id="chat-send" type="submit" class="btn btn-blue">Отпр.</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- СКЛАД -->
+        <section id="view-inventory" class="hidden">
+          <div class="card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <h2 style="font-size:16px;font-weight:800;">Мой склад и продажи</h2>
+              <p style="font-size:12px;color:var(--muted);">Готовьте, чините и выставляйте товары по адекватной цене.</p>
+            </div>
+            <button class="btn btn-blue btn-sm" onclick="boostSales()">🚀 Позвать покупателей</button>
+          </div>
+          <div id="inv-empty" class="card hidden" style="text-align:center;padding:32px;">
+            <div style="font-size:36px;">📦</div>
+            <p style="font-weight:700;margin:6px 0;">На складе пока пусто</p>
+            <button class="btn btn-blue btn-sm" onclick="switchTab('market')">Перейти в ленту</button>
+          </div>
+          <div id="inv-grid" class="inv-grid"></div>
+        </section>
+
+        <!-- ПРОФИЛЬ -->
+        <section id="view-profile" class="hidden">
+          <div class="stats-grid">
+            <div class="card"><div style="font-size:11px;color:var(--muted);">Чистая прибыль</div><div id="st-profit" class="stat-val" style="color:var(--green);">0 ₽</div></div>
+            <div class="card"><div style="font-size:11px;color:var(--muted);">Продаж</div><div id="st-sales" class="stat-val">0</div></div>
+            <div class="card"><div style="font-size:11px;color:var(--muted);">Рейтинг</div><div id="st-rating" class="stat-val" style="color:var(--amber);">5.0 ★</div></div>
+            <div class="card"><div style="font-size:11px;color:var(--muted);">Ранг</div><div id="st-rank" class="stat-val" style="color:var(--blue);font-size:15px;margin-top:8px;">Новичок</div></div>
+          </div>
+          <div class="inv-grid">
+            <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+              <h3 style="font-size:15px;font-weight:800;">Профиль и конструктор аватарки</h3>
+              <div style="display:flex;gap:12px;align-items:center;">
+                <canvas id="av-canvas" width="120" height="120" style="width:76px;height:76px;border-radius:16px;border:1px solid var(--border);flex-shrink:0;"></canvas>
+                <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
+                  <div style="display:flex;gap:6px;">
+                    <select id="av-style" onchange="drawAvatar()" class="input" style="padding:6px;font-size:12px;">
+                      <option value="initials">Инициалы</option><option value="boss">🤵 Бизнес</option><option value="ninja">🥷 Перекуп</option><option value="fox">🦊 Лис</option><option value="cat">🐱 Кот</option>
+                    </select>
+                    <select id="av-acc" onchange="drawAvatar()" class="input" style="padding:6px;font-size:12px;">
+                      <option value="none">Без</option><option value="glasses">😎 Очки</option><option value="crown">👑 Корона</option><option value="bolt">⚡ Молния</option>
+                    </select>
+                  </div>
+                  <button class="btn btn-soft btn-sm" onclick="randomAvatar()">🎲 Случайный аватар</button>
+                </div>
+              </div>
+              <div class="field" style="margin:0;">
+                <label>Город</label>
+                <input id="prof-city" class="input" type="text" maxlength="24">
+              </div>
+              <button class="btn btn-blue" onclick="saveProfile()">Сохранить профиль</button>
+            </div>
+            <div class="card">
+              <h3 style="font-size:15px;font-weight:800;margin-bottom:10px;">Отзывы о вас</h3>
+              <div id="prof-reviews" style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Мобильная нижняя навигация -->
+    <nav class="mob-nav">
+      <button id="mt-market" class="mob-tab active" onclick="switchTab('market')"><span class="ico">🏪</span>Лента</button>
+      <button id="mt-inventory" class="mob-tab" onclick="switchTab('inventory')"><span class="ico">📦</span>Склад</button>
+      <button id="mt-messages" class="mob-tab" onclick="switchTab('messages')"><span class="ico">💬</span>Чаты<span id="mt-unread" class="badge mob-badge hidden">0</span></button>
+      <button id="mt-profile" class="mob-tab" onclick="switchTab('profile')"><span class="ico">👤</span>Профиль</button>
+    </nav>
+  </div>
+
+  <!-- ==================== 3. АДМИН-ПАНЕЛЬ (телепуз / 67) ==================== -->
+  <div id="admin-app" class="app-shell hidden">
+    <header class="admin-hdr">
+      <div class="container">
+        <div class="header-top">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:36px;height:36px;border-radius:10px;background:#F59E0B;color:#111827;font-size:18px;display:flex;align-items:center;justify-content:center;font-weight:900;">👑</div>
+            <div>
+              <div style="font-weight:800;font-size:15px;">Админ-панель <span id="adm-sync-badge" style="font-size:10px;background:#1E293B;color:#34D399;padding:2px 7px;border-radius:99px;margin-left:4px;">● Local</span></div>
+              <div style="font-size:11px;color:#94A3B8;">Выдача денег, перехват чатов и синхронизация</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button id="adm-sound" class="btn btn-dark btn-sm" onclick="toggleSound()">🔊</button>
+            <button class="btn btn-red btn-sm" onclick="logout()">Выйти</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;overflow-x:auto;border-top:1px solid #1E293B;" class="no-sb">
+          <button id="at-players" class="admin-tab active" onclick="switchAdminTab('players')">👥 Игроки и деньги (<span id="adm-p-cnt">0</span>)</button>
+          <button id="at-chats" class="admin-tab" onclick="switchAdminTab('chats')">💬 Чаты игроков (<span id="adm-c-cnt">0</span>)</button>
+          <button id="at-sync" class="admin-tab" onclick="switchAdminTab('sync')">🌐 Связь и GitHub</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main" style="padding-bottom:24px;">
+      <div class="container">
+        <!-- ИГРОКИ И ДЕНЬГИ -->
+        <section id="av-players">
+          <div id="adm-players-list" class="inv-grid"></div>
+        </section>
+
+        <!-- ЧАТЫ ИГРОКОВ -->
+        <section id="av-chats" class="hidden">
+          <div class="msg-shell" style="height:calc(100dvh - 165px);">
+            <div class="msg-sidebar" id="adm-chat-sidebar">
+              <div style="padding:10px 12px;background:#fff;border-bottom:1px solid var(--border);font-size:12px;font-weight:800;">Все чаты игроков</div>
+              <div id="adm-chat-list" class="thread-list"></div>
+            </div>
+            <div id="adm-chat-pane" class="msg-pane">
+              <div id="adm-chat-empty" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--muted);">
+                <div style="font-size:34px;margin-bottom:6px;">💬</div>
+                <b style="color:var(--text);">Выберите чат игрока</b>
+                <p style="font-size:12px;max-width:300px;margin-top:4px;">По умолчанию отвечает 🤖 ИИ. Нажмите «✋ Подключиться» или просто напишите сообщение, чтобы перехватить диалог.</p>
+              </div>
+              <div id="adm-chat-active" class="hidden" style="display:flex;flex-direction:column;height:100%;">
+                <div class="chat-hdr">
+                  <div class="chat-hdr-top">
+                    <div style="min-width:0;">
+                      <button class="btn btn-soft btn-sm" onclick="admMobileBack()" style="margin-right:6px;">←</button>
+                      <b id="ac-title" style="font-size:13px;"></b>
+                      <div id="ac-sub" style="font-size:11px;color:var(--muted);"></div>
+                    </div>
+                    <button id="ac-mode-btn" class="btn btn-dark btn-sm" onclick="admToggleTakeover()">✋ Подключиться</button>
+                  </div>
+                </div>
+                <div class="admin-tools">
+                  <span>Цена:</span>
+                  <input id="ac-price" type="number" class="input" style="width:96px;padding:4px 8px;font-size:12px;font-weight:700;">
+                  <button class="btn btn-blue btn-sm" onclick="admSetPrice()">OK</button>
+                  <span>Злость:</span>
+                  <input id="ac-irr" type="range" min="0" max="100" oninput="admSetIrr(this.value)" style="width:80px;">
+                  <span id="ac-irr-val" style="font-weight:800;color:var(--red);">0%</span>
+                  <button id="ac-blk-btn" class="btn btn-red btn-sm" onclick="admToggleBlock()">⛔ ЧС</button>
+                </div>
+                <div id="ac-msgs" class="chat-msgs"></div>
+                <form class="chat-form" onsubmit="admSendMsg(event)">
+                  <input id="ac-inp" class="input" type="text" autocomplete="off" placeholder="Ответить от имени продавца (авто-перехват)...">
+                  <button type="submit" class="btn btn-dark">Отпр.</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- СВЯЗЬ И GITHUB -->
+        <section id="av-sync" class="hidden">
+          <div class="inv-grid">
+            <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+              <h3 style="font-size:15px;font-weight:800;">☁️ Синхронизация между телефонами (HTTPS)</h3>
+              <p style="font-size:12px;color:var(--muted);">Укажите URL бесплатной <b>Firebase Realtime Database</b> (в тестовом режиме) — это самый надёжный способ для разных устройств и стран. Без него используется резервный бесплатный канал <b>ntfy.sh</b> + локальный <b>BroadcastChannel</b>.</p>
+              <div class="field" style="margin:0;">
+                <label>Firebase Realtime Database URL</label>
+                <input id="fb-url-inp" class="input" type="text" placeholder="https://your-project-default-rtdb.europe-west1.firebasedatabase.app">
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-blue" onclick="saveFbUrl()">Сохранить URL</button>
+                <button class="btn btn-soft" onclick="testConnection()">🧪 Проверить связь</button>
+              </div>
+              <p id="sync-test-res" style="font-size:12px;font-weight:600;color:var(--muted);"></p>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+              <h3 style="font-size:15px;font-weight:800;">🚀 Экспорт готового index.html для GitHub Pages</h3>
+              <p style="font-size:12px;color:var(--muted);">Скачивает идеально чистый файл <b>index.html</b> (захваченный до рендера) с уже вшитым Firebase URL. Просто загрузите его в корень вашего репозитория на GitHub.</p>
+              <button class="btn btn-green btn-full" onclick="downloadCleanIndex()">⬇️ Скачать готовый index.html</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== МОДАЛЬНЫЕ ОКНА ==================== -->
+  <!-- Карточка товара -->
+  <div id="m-item" class="modal-bg hidden" onclick="if(event.target===this)closeModal('m-item')">
+    <div class="modal-box">
+      <div style="position:relative;aspect-ratio:16/10;background:#F1F5F9;">
+        <img id="mi-img" src="" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">
+        <button onclick="closeModal('m-item')" style="position:absolute;top:10px;right:10px;width:34px;height:34px;border-radius:50%;background:#fff;font-weight:900;box-shadow:0 2px 8px rgba(0,0,0,.15);">✕</button>
+        <span id="mi-cat" class="tag tag-cat"></span>
+      </div>
+      <div style="padding:16px;display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <h2 id="mi-title" style="font-size:18px;font-weight:800;"></h2>
+          <div style="display:flex;align-items:baseline;gap:10px;margin-top:4px;flex-wrap:wrap;">
+            <span id="mi-price" style="font-size:24px;font-weight:900;"></span>
+            <span id="mi-mkt" style="font-size:12px;color:var(--muted);background:var(--bg);padding:3px 8px;border-radius:7px;"></span>
+          </div>
+          <p id="mi-dist" style="font-size:12px;color:var(--muted);margin-top:4px;"></p>
+        </div>
+        <p id="mi-desc" style="font-size:13px;background:#F9FAFB;padding:10px 12px;border-radius:10px;border:1px solid var(--border);"></p>
+        <button onclick="openSellerFromModal()" style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:#fff;text-align:left;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div id="mi-sav" class="av-md"></div>
+            <div><b id="mi-sname" style="font-size:13px;"></b><div id="mi-smeta" style="font-size:11px;color:var(--muted);"></div></div>
+          </div>
+          <span style="font-size:12px;font-weight:700;color:var(--blue);">Отзывы →</span>
+        </button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button class="btn btn-blue" onclick="startChatFromModal()">💬 Написать</button>
+          <button id="mi-buy" class="btn btn-green" onclick="buyListing(activeModalId)">Купить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Профиль продавца -->
+  <div id="m-seller" class="modal-bg hidden" onclick="if(event.target===this)closeModal('m-seller')">
+    <div class="modal-box" style="max-width:420px;padding:18px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div id="ms-av" class="av-md"></div>
+          <div><b id="ms-name"></b><div id="ms-meta" style="font-size:11px;color:var(--muted);"></div></div>
+        </div>
+        <button onclick="closeModal('m-seller')" style="font-size:18px;padding:4px;">✕</button>
+      </div>
+      <div id="ms-revs" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- Осмотр после покупки -->
+  <div id="m-inspect" class="modal-bg hidden" onclick="if(event.target===this)closeModal('m-inspect')">
+    <div class="modal-box" style="max-width:400px;overflow:hidden;">
+      <div id="ins-hdr" style="padding:18px;color:#fff;text-align:center;background:var(--green);">
+        <div id="ins-ico" style="font-size:32px;">🔥</div>
+        <h3 id="ins-ttl" style="font-size:17px;font-weight:800;margin-top:4px;"></h3>
+      </div>
+      <div style="padding:16px;display:flex;flex-direction:column;gap:12px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:center;">
+          <div style="background:var(--bg);padding:10px;border-radius:10px;"><div style="font-size:11px;color:var(--muted);">Заплачено</div><b id="ins-paid" style="font-size:15px;"></b></div>
+          <div style="background:var(--bg);padding:10px;border-radius:10px;"><div style="font-size:11px;color:var(--muted);">Реальная оценка</div><b id="ins-val" style="font-size:15px;color:var(--green);"></b></div>
+        </div>
+        <div id="ins-def" style="font-size:12.5px;"></div>
+        <button class="btn btn-blue btn-full" onclick="closeModal('m-inspect')">Отправить на склад</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Выставление на продажу -->
+  <div id="m-sell" class="modal-bg hidden" onclick="if(event.target===this)closeModal('m-sell')">
+    <div class="modal-box" style="max-width:420px;padding:18px;display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="font-size:16px;font-weight:800;">Выставить на продажу</h3>
+        <button onclick="closeModal('m-sell')" style="font-size:18px;">✕</button>
+      </div>
+      <b id="sell-name" style="font-size:14px;"></b>
+      <div class="field" style="margin:0;">
+        <label>Цена продажи (₽)</label>
+        <input id="sell-price" class="input" type="number" oninput="updateSellIndicator()" style="font-size:18px;font-weight:800;">
+      </div>
+      <div id="sell-ind" style="font-size:12px;font-weight:700;padding:8px 10px;border-radius:10px;background:var(--bg);"></div>
+      <div id="sell-def-opt" style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
+        <label style="display:flex;gap:8px;align-items:center;padding:8px;border:1px solid var(--border);border-radius:10px;cursor:pointer;">
+          <input type="radio" name="sstrat" value="honest" checked=""> Указать дефект честно (безопасно для рейтинга)
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;padding:8px;border:1px solid #FDE68A;background:var(--amber-bg);border-radius:10px;cursor:pointer;">
+          <input type="radio" name="sstrat" value="hide"> Скрыть дефект (+15% к спросу, риск 1★)
+        </label>
+      </div>
+      <button class="btn btn-green btn-full" onclick="confirmSell()">Опубликовать объявление</button>
+    </div>
+  </div>
+
+  <!-- Тосты -->
+  <div id="toast-box" class="toast-box"></div>
+
+  <script>
+    // Захватываем идеально чистый исходник HTML до любых изменений DOM
+    const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+    const EMBEDDED_FB_URL = /*__FB_URL__*/ "" /*__END_FB_URL__*/;
+
+    // =========================================================================
+    // 1. SAFE STORAGE & WEB AUDIO (НЕ ПАДАЮТ В SAFARI / ИНКОГНИТО)
+    // =========================================================================
+    const SafeStorage = (() => {
+      const mem = {};
+      return {
+        get(k) { try { return localStorage.getItem(k); } catch { return mem[k] ?? null; } },
+        set(k, v) { mem[k] = String(v); try { localStorage.setItem(k, String(v)); } catch {} },
+        del(k) { delete mem[k]; try { localStorage.removeItem(k); } catch {} }
+      };
+    })();
+
+    const SoundFX = (() => {
+      let ctx = null, on = true;
+      function play(freq, type, dur, vol = 0.08, delay = 0) {
+        if (!on) return;
+        try {
+          if (!ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) ctx = new AC(); }
+          if (!ctx) return;
+          if (ctx.state === 'suspended') ctx.resume();
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = type;
+          o.frequency.setValueAtTime(freq, ctx.currentTime + delay);
+          g.gain.setValueAtTime(0.001, ctx.currentTime + delay);
+          g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + delay + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + dur);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(ctx.currentTime + delay);
+          o.stop(ctx.currentTime + delay + dur + 0.02);
+        } catch {}
+      }
+      return {
+        toggle() { on = !on; return on; },
+        incoming() { play(880, 'sine', 0.09, 0.09, 0); play(1174, 'sine', 0.12, 0.09, 0.08); },
+        send() { play(540, 'triangle', 0.05, 0.06, 0); },
+        cash() { play(1046, 'sine', 0.09, 0.1, 0); play(1318, 'sine', 0.1, 0.1, 0.08); play(1568, 'sine', 0.18, 0.1, 0.16); },
+        angry() { play(180, 'sawtooth', 0.12, 0.08, 0); play(130, 'sawtooth', 0.18, 0.08, 0.1); },
+        click() { play(660, 'sine', 0.02, 0.03, 0); }
+      };
+    })();
+
+    // =========================================================================
+    // 2. БЕЗОШИБОЧНЫЙ ПАРСЕР ЦЕН parseOfferPrice(text, currentPrice, itemTitle)
+    // =========================================================================
+    function roundSmartPrice(val, scalePrice) {
+      const ref = scalePrice || val || 1000;
+      const step = ref < 3000 ? 50 : ref < 15000 ? 100 : ref < 100000 ? 500 : ref < 1000000 ? 5000 : 25000;
+      return Math.max(step, Math.round(val / step) * step);
+    }
+
+    function parseOfferPrice(text, currentPrice, itemTitle = '') {
+      if (!text || typeof text !== 'string') return null;
+      const clean = text.toLowerCase().replace(/\u00A0/g, ' ');
+
+      // 1) Относительный торг / скидка («скинь 300», «уступи 1к», «минус 500»)
+      const relRe = /(?:скинь|скидка|скидку|уступи|сбрось|минус|дешевле\s+на)\s*(?:на\s*)?(\d+(?:[.,]\d+)?|\d{1,3}(?:\s\d{3})+)\s*(кк|kk|млн\.?|лям(?:а|ов)?|миллион(?:а|ов)?|к|k|тыс\.?|тыщ(?:и|а|у)?|тысяч(?:и|а|у)?|косар(?:я|ей|ь)?|штук(?:и|а|у)?)?(?![а-яёa-z0-9])/i;
+      const relM = clean.match(relRe);
+      if (relM) {
+        let num = parseFloat(relM[1].replace(/\s+/g, '').replace(',', '.'));
+        const unit = (relM[2] || '').toLowerCase();
+        if (/^(кк|kk|млн|лям|миллион)/.test(unit) && num < 1000) num *= 1000000;
+        else if (/^(к|k|тыс|тыщ|тысяч|косар|штук)/.test(unit)) {
+          if (num < 1000 || num * 1000 <= currentPrice * 0.75) num *= 1000;
+        }
+        const delta = Math.round(num);
+        if (delta > 0 && delta < currentPrice * 0.75) {
+          return Math.max(50, currentPrice - delta);
+        }
+      }
+
+      // Числа из названия товара (чтобы «айфон 15 за 65000» не путал 15 с ценой)
+      const titleNums = new Set((itemTitle.match(/\d+/g) || []).map(x => parseInt(x, 10)));
+      const candidates = [];
+      const occupied = [];
+
+      function isOccupied(start, end) {
+        return occupied.some(([s, e]) => start < e && end > s);
+      }
+
+      function addCandidate(val, start, end, hasUnit, rawStr) {
+        if (!Number.isFinite(val) || val <= 0) return;
+        const rounded = Math.round(val);
+        occupied.push([start, end]);
+        const before = clean.slice(Math.max(0, start - 22), start);
+        const after = clean.slice(end, Math.min(clean.length, end + 12));
+
+        let score = 0;
+        if (hasUnit) score += 40;
+        if (/(?:^|\s)(?:за|до|по|дам|беру|возьму|отдай|отдашь|предлагаю|готов\s+на|давай)\s*$/i.test(before)) score += 50;
+        if (/^\s*(?:₽|р\b|руб)/i.test(after)) score += 35;
+        if (rounded >= currentPrice * 0.15 && rounded <= currentPrice * 2.5) score += 30;
+        else if (rounded >= currentPrice * 0.05 && rounded <= currentPrice * 5) score += 10;
+        else score -= 35;
+
+        if (titleNums.has(rounded) && !hasUnit) score -= 60;
+        candidates.push({ val: rounded, score, raw: rawStr });
+      }
+
+      // 2) Миллионы (строго с границей слова)
+      const mlnRe = /(\d+(?:[.,]\d+)?)\s*(?:кк|kk|млн\.?|лям(?:а|ов)?|миллион(?:а|ов)?)(?![а-яёa-z])/gi;
+      let m;
+      while ((m = mlnRe.exec(clean)) !== null) {
+        const v = parseFloat(m[1].replace(',', '.'));
+        if (v < 1000) addCandidate(v * 1000000, m.index, m.index + m[0].length, true, m[0]);
+      }
+
+      // 3) Тысячи (строго с границей слова + защита от «2000к» при цене 2500 ₽)
+      const kRe = /(\d+(?:[.,]\d+)?)\s*(?:к|k|тыс\.?|тыщ(?:и|а|у)?|тысяч(?:и|а|у)?|косар(?:я|ей|ь)?|штук(?:и|а|у)?)(?![а-яёa-z])/gi;
+      while ((m = kRe.exec(clean)) !== null) {
+        if (isOccupied(m.index, m.index + m[0].length)) continue;
+        const v = parseFloat(m[1].replace(',', '.'));
+        let finalVal = v * 1000;
+        if (v >= 1000) {
+          if (v * 1000 <= currentPrice * 3.5) finalVal = v * 1000;
+          else if (v >= currentPrice * 0.15 && v <= currentPrice * 3) finalVal = v;
+          else finalVal = v;
+        }
+        addCandidate(finalVal, m.index, m.index + m[0].length, true, m[0]);
+      }
+
+      // 4) Обычные числа (2000, 2 000, 15 500, 1 200 000) — БЕЗ всякого умножения!
+      const numRe = /(\d{1,3}(?:\s\d{3})+|\d+)(?![.,]\d)/g;
+      while ((m = numRe.exec(clean)) !== null) {
+        if (isOccupied(m.index, m.index + m[0].length)) continue;
+        const v = parseInt(m[1].replace(/\s+/g, ''), 10);
+        addCandidate(v, m.index, m.index + m[0].length, false, m[0]);
+      }
+
+      // 5) Сленг без цифр (только если цифр-кандидатов не найдено)
+      if (candidates.length === 0) {
+        if (/(?:^|\s)(?:полторашк|полтора)(?![а-яё])/i.test(clean)) return 1500;
+        if (/(?:^|\s)(?:косар|штук[ау])(?![а-яё])/i.test(clean)) return 1000;
+        if (/(?:^|\s)пятихат/i.test(clean)) return 500;
+        if (/(?:^|\s)сотк[ау](?![а-яё])/i.test(clean)) return currentPrice >= 50000 ? 100000 : 100;
+        return null;
+      }
+
+      candidates.sort((a, b) => b.score - a.score);
+      // Если единственный кандидат — число из названия товара без предлога/валюты и оно крошечное (например «айфон 15 есть?»)
+      const best = candidates[0];
+      if (best.score < -20) return null;
+      return best.val;
+    }
+
+    // =========================================================================
+    // 3. ДАННЫЕ: 56 РЕАЛЬНЫХ ТОВАРОВ, 64 УНИКАЛЬНЫХ ПРОДАВЦА, СТУДИЙНЫЕ SVG
+    // =========================================================================
+    const CATEGORIES = ['Все', 'Электроника', 'Автомобили', 'Недвижимость', 'Самокаты и вело', 'Одежда и часы', 'Инструмент'];
+    const DISTRICTS = ['Москва, ЦАО', 'Москва, ЮЗАО', 'Москва, Митино', 'СПб, Невский', 'СПб, Приморский', 'Казань, Центр', 'Екатеринбург', 'Краснодар', 'Новосибирск'];
+    const AV_COLORS = ['#2563EB', '#059669', '#4F46E5', '#D97706', '#E11D48', '#0891B2', '#334155', '#0D9488'];
+    const RANKS = [
+      { name: 'Новичок', min: 0 }, { name: 'Местный перекуп', min: 10000 },
+      { name: 'Профи Авито', min: 60000 }, { name: 'Автоперекуп', min: 250000 },
+      { name: 'Акула рынка', min: 1000000 }, { name: 'Олигарх', min: 5000000 }
+    ];
+    const DAILY_EVENTS = [
+      { text: '📈 День зарплаты! Покупатели активнее и охотнее берут товары.', mult: 1.08 },
+      { text: '📉 Тихий вторник на рынке — продавцы сговорчивее на торг.', mult: 0.94 },
+      { text: '🔥 Спрос на электронику и самокаты вырос!', mult: 1.05 },
+      { text: '☀️ Отличная погода — много срочных объявлений ниже рынка.', mult: 0.96 }
+    ];
+
+    const SELLERS_64 = [
+      'Артём Волков','Елена Смирнова','Игорь Козлов','Мария Белова','Денис Ткачёв','Ольга Соколова','Роман Гусев','Наталья Лебедева',
+      'Виктор Павлович','Кристина Орлова','Павел Морозов','Антон Жуков','Светлана Ковалёва','Максим Егоров','Тимур Ахметов','Даниил Зайцев',
+      'Юлия Фролова','Кирилл Макаров','Вадим Щербаков','Никита Громов','Алина Крылова','Борис Степанов','Глеб Медведев','Вероника Титова',
+      'Руслан Сафин','Илья Давыдов','Полина Романова','Сергей Куликов','Татьяна Власова','Евгений Комаров','Оксана Назарова','Фёдор Баранов',
+      'Диана Хакимова','Андрей Сидоров','Валерия Полякова','Михаил Калинин','Жанна Киселёва','Олег Борисов','Дарья Никитина','Влад Сорокин',
+      'Ирина Мельникова','Егор Фомин','Камила Юсупова','Семён Денисов','Яна Тарасова','Григорий Беляев','Алёна Горшкова','Матвей Чернов',
+      'Регина Алиева','Лев Потапов','София Ермакова','Артур Гасанов','Нина Мартынова','Пётр Васильев','Степан Лукин','Маргарита Орлова',
+      'Захар Тихонов','Ксения Новикова','Тимофей Захаров','Лидия Фёдорова','Константин Белов','Ульяна Савина','Ярослав Крылов','Эльвира Мусина'
+    ];
+
+    const ARCHETYPES = [
+      { id: 'calm', label: 'Спокойный', maxDisc: 0.14, hideDefect: false },
+      { id: 'urgent', label: 'Срочно продаёт', maxDisc: 0.28, hideDefect: false },
+      { id: 'cunning', label: 'Хитрый перекуп', maxDisc: 0.12, hideDefect: true },
+      { id: 'toxic', label: 'Нервный тип', maxDisc: 0.08, hideDefect: true },
+      { id: 'bro', label: 'Свой пацан', maxDisc: 0.20, hideDefect: false },
+      { id: 'grandma', label: 'Пенсионер', maxDisc: 0.22, hideDefect: false },
+      { id: 'biz', label: 'Деловой', maxDisc: 0.10, hideDefect: false },
+      { id: 'grumpy', label: 'Ворчун', maxDisc: 0.15, hideDefect: true }
+    ];
+
+    // 56 реальных товаров (1 бренд = 1 модель)
+    const ITEMS_56 = [
+      // Электроника (16)
+      { id: 'earpods', title: 'Apple EarPods (оригинал)', cat: 'Электроника', shape: 'earbuds', col: '#64748B', price: 950, mkt: 1300, desc: 'Оригинальные проводные наушники, чистый звук.', defect: 'Потёртый провод у штекера' },
+      { id: 'miband6', title: 'Xiaomi Mi Band 6', cat: 'Электроника', shape: 'watch', col: '#1E293B', price: 1350, mkt: 1750, desc: 'AMOLED экран, пульсометр, зарядка в комплекте.', defect: 'Мелкая царапина на стекле' },
+      { id: 'g102', title: 'Logitech G102 Lightsync', cat: 'Электроника', shape: 'mouse', col: '#0F172A', price: 1450, mkt: 1950, desc: '8000 DPI, RGB подсветка, идеальна для игр.', defect: 'Иногда даблклик ЛКМ' },
+      { id: 'jbl_go3_1', title: 'JBL Go 3 — срочно', cat: 'Электроника', shape: 'speaker', col: '#EF4444', price: 1650, mkt: 2300, desc: 'Компактная колонка IP67, играет громко.', defect: 'Слабо держит батарею' },
+      { id: 'jbl_go3_2', title: 'JBL Go 3 (как новая)', cat: 'Электроника', shape: 'speaker', col: '#2563EB', price: 2450, mkt: 2300, desc: 'Включал пару раз, полный комплект с коробкой.', defect: '' },
+      { id: 'ds4', title: 'Sony DualShock 4 v2', cat: 'Электроника', shape: 'gamepad', col: '#1D4ED8', price: 2600, mkt: 3300, desc: 'Оригинальный геймпад, держит заряд отлично.', defect: 'Лёгкий дрифт левого стика' },
+      { id: 'airpods2', title: 'Apple AirPods 2', cat: 'Электроника', shape: 'earbuds', col: '#475569', price: 4800, mkt: 6200, desc: 'Оригинал, серийник бьётся, кейс в чехле.', defect: 'Правый наушник держит 40 мин' },
+      { id: 'rn12', title: 'Xiaomi Redmi Note 12', cat: 'Электроника', shape: 'phone', col: '#0284C7', price: 9800, mkt: 12000, desc: 'AMOLED 120 Гц, 128 ГБ, NFC, зарядка 33W.', defect: '' },
+      { id: 'airpods_p2', title: 'Apple AirPods Pro 2', cat: 'Электроника', shape: 'earbuds', col: '#334155', price: 13500, mkt: 16500, desc: 'Шумодав огонь, чип H2, MagSafe.', defect: 'Лёгкий треск в шумодаве' },
+      { id: 'ip11_1', title: 'Apple iPhone 11 64 ГБ — срочно', cat: 'Электроника', shape: 'phone', col: '#7C3AED', price: 15500, mkt: 20000, desc: 'Работает шустро, True Tone на месте.', defect: 'Не работает Face ID, АКБ 75%' },
+      { id: 'ip11_2', title: 'Apple iPhone 11 64 ГБ (идеал)', cat: 'Электроника', shape: 'phone', col: '#111827', price: 21500, mkt: 20000, desc: 'Всё родное, не вскрывался, АКБ 89%.', defect: '' },
+      { id: 'switch', title: 'Nintendo Switch OLED', cat: 'Электроника', shape: 'gamepad', col: '#DC2626', price: 22500, mkt: 26500, desc: 'Яркий OLED экран, док-станция, чехол.', defect: 'Люфт правого Joy-Con' },
+      { id: 'deck', title: 'Valve Steam Deck 256 ГБ', cat: 'Электроника', shape: 'gamepad', col: '#1F2937', price: 34000, mkt: 39500, desc: 'Портативный ПК, оригинальный кейс и зарядка.', defect: '' },
+      { id: 'ps5', title: 'Sony PlayStation 5 (825 ГБ)', cat: 'Электроника', shape: 'console', col: '#3B82F6', price: 43000, mkt: 49000, desc: 'Дисковая версия, тихая, геймпад DualSense.', defect: 'Расшатан порт HDMI' },
+      { id: 'mac_m2', title: 'Apple MacBook Air M2', cat: 'Электроника', shape: 'laptop', col: '#334155', price: 69000, mkt: 79000, desc: '8/256 ГБ, Midnight, 42 цикла зарядки.', defect: '' },
+      { id: 'ip15pro', title: 'Apple iPhone 15 Pro 128 ГБ', cat: 'Электроника', shape: 'phone', col: '#64748B', price: 74000, mkt: 83000, desc: 'Натуральный титан, eSIM+SIM, комплект.', defect: 'Микроцарапина на стекле' },
+
+      // Автомобили (11)
+      { id: 'vaz2107', title: 'ВАЗ 2107 (классика)', cat: 'Автомобили', shape: 'car', col: '#DC2626', price: 115000, mkt: 145000, desc: '1.6 инжектор, на бодром ходу, печка жарит.', defect: 'Гнилые пороги, вылетает 2-я' },
+      { id: 'vaz2114', title: 'ВАЗ 2114 Samara', cat: 'Автомобили', shape: 'car', col: '#475569', price: 175000, mkt: 210000, desc: '1.6 МТ, 8 клапанов, музыка, литые диски.', defect: 'Рыжики по аркам' },
+      { id: 'priora_1', title: 'Lada Priora — срочно', cat: 'Автомобили', shape: 'car', col: '#0F172A', price: 285000, mkt: 350000, desc: '1.6 16кл, ЭУР, музыка с сабвуфером.', defect: 'Скручен пробег (+100к)' },
+      { id: 'priora_2', title: 'Lada Priora (не бита)', cat: 'Автомобили', shape: 'car', col: '#64748B', price: 370000, mkt: 350000, desc: 'Родной пробег, 2 хозяина, без ДТП.', defect: '' },
+      { id: 'logan', title: 'Renault Logan 1.6', cat: 'Автомобили', shape: 'car', col: '#334155', price: 440000, mkt: 510000, desc: 'Неубиваемая подвеска, кондиционер, ГБО.', defect: 'Работала в такси' },
+      { id: 'granta', title: 'Lada Granta FL', cat: 'Автомобили', shape: 'car', col: '#2563EB', price: 540000, mkt: 610000, desc: '1.6 МТ, 1 владелец, чистый салон.', defect: 'Крашеное переднее крыло' },
+      { id: 'bmw_e46', title: 'BMW 3 Series E46', cat: 'Автомобили', shape: 'car', col: '#1D4ED8', price: 560000, mkt: 650000, desc: '2.2 АКПП, кожаный салон, ангельские глазки.', defect: 'Жрёт масло 1л на 1000 км' },
+      { id: 'solaris', title: 'Hyundai Solaris 1.6 АКПП', cat: 'Автомобили', shape: 'car', col: '#64748B', price: 820000, mkt: 920000, desc: 'Автомат, климат-контроль, подогревы.', defect: 'Расчёт по Автотеке' },
+      { id: 'polo', title: 'Volkswagen Polo Sedan', cat: 'Автомобили', shape: 'car', col: '#0F172A', price: 860000, mkt: 960000, desc: '1.6 АКПП, экономная, без вложений.', defect: '' },
+      { id: 'camry', title: 'Toyota Camry XV50 2.5', cat: 'Автомобили', shape: 'car', col: '#111827', price: 1540000, mkt: 1700000, desc: 'Легендарная надёжность, кожа, бизнес-класс.', defect: 'Крашеное заднее крыло' },
+      { id: 'cayenne', title: 'Porsche Cayenne 3.0d', cat: 'Автомобили', shape: 'car', col: '#334155', price: 3150000, mkt: 3550000, desc: 'Пневмоподвеска, панорама, дизель.', defect: 'Спускает передняя стойка' },
+
+      // Недвижимость (7)
+      { id: 'garage', title: 'Кирпичный гараж 24 м²', cat: 'Недвижимость', shape: 'house', col: '#B45309', price: 380000, mkt: 460000, desc: 'Смотровая яма, свет 220В, охрана, сухой.', defect: 'Подтекает крыша в углу' },
+      { id: 'dacha', title: 'Дача 6 соток в СНТ', cat: 'Недвижимость', shape: 'house', col: '#15803D', price: 790000, mkt: 920000, desc: 'Уютный деревянный домик, яблони, скважина.', defect: 'Старая проводка' },
+      { id: 'room', title: 'Комната у метро 16 м²', cat: 'Недвижимость', shape: 'house', col: '#0284C7', price: 1250000, mkt: 1450000, desc: 'Тёплая комната, тихие соседи, 7 мин пешком.', defect: 'Нужна косметика' },
+      { id: 'studio', title: 'Студия в новостройке 26 м²', cat: 'Недвижимость', shape: 'house', col: '#2563EB', price: 3350000, mkt: 3750000, desc: '12 этаж, балкон, рядом парк и остановка.', defect: 'Черновая отделка' },
+      { id: 'flat1k', title: '1-к квартира 34 м²', cat: 'Недвижимость', shape: 'house', col: '#475569', price: 4200000, mkt: 4700000, desc: 'Уютная однушка, мебель остаётся.', defect: '' },
+      { id: 'flat2k', title: '2-к квартира у метро 54 м²', cat: 'Недвижимость', shape: 'house', col: '#334155', price: 6400000, mkt: 7100000, desc: '5 минут до метро, распашонка, лоджия.', defect: 'Требуется ремонт кухни' },
+      { id: 'cottage', title: 'Коттедж из бруса 130 м²', cat: 'Недвижимость', shape: 'house', col: '#92400E', price: 8200000, mkt: 9100000, desc: 'Газ, участок 10 соток, баня на территории.', defect: '' },
+
+      // Самокаты и вело (8)
+      { id: 'kugoo_s3_1', title: 'Kugoo S3 — срочно', cat: 'Самокаты и вело', shape: 'scooter', col: '#111827', price: 8500, mkt: 11500, desc: '350 Вт, до 30 км/ч, складной, лёгкий.', defect: 'Уставший АКБ (6 км)' },
+      { id: 'kugoo_s3_2', title: 'Kugoo S3 (отличный)', cat: 'Самокаты и вело', shape: 'scooter', col: '#2563EB', price: 12200, mkt: 11500, desc: 'Пробег 120 км, зарядка и сумка в комплекте.', defect: '' },
+      { id: 'stels', title: 'Stels Navigator 500', cat: 'Самокаты и вело', shape: 'bike', col: '#0369A1', price: 10500, mkt: 13000, desc: 'Колёса 26", 21 скорость, амортизатор.', defect: 'Восьмёрка на заднем колесе' },
+      { id: 'xiaomi_m365', title: 'Xiaomi Mi Scooter M365', cat: 'Самокаты и вело', shape: 'scooter', col: '#1E293B', price: 16500, mkt: 20500, desc: 'Запас хода 30 км, оригинал, зарядка.', defect: 'Пробита задняя камера' },
+      { id: 'kugoo_m4', title: 'Kugoo M4 Pro', cat: 'Самокаты и вело', shape: 'scooter', col: '#0F172A', price: 24500, mkt: 29000, desc: '600 Вт, сиденье, мягкая подвеска.', defect: 'Стёрты колодки' },
+      { id: 'merida', title: 'Merida Big.Nine 20', cat: 'Самокаты и вело', shape: 'bike', col: '#16A34A', price: 34000, mkt: 40000, desc: 'Алюминиевая рама, 29", гидравлика Shimano.', defect: 'Нужна прокачка тормозов' },
+      { id: 'ninebot', title: 'Ninebot Max G30', cat: 'Самокаты и вело', shape: 'scooter', col: '#334155', price: 37000, mkt: 43000, desc: 'Неубиваемый, 65 км запас хода, задний привод.', defect: '' },
+      { id: 'dualtron', title: 'Dualtron Thunder', cat: 'Самокаты и вело', shape: 'scooter', col: '#111827', price: 115000, mkt: 135000, desc: 'Полный привод 5400 Вт, до 80 км/ч!', defect: 'Люфт рулевой стойки' },
+
+      // Одежда и часы (8)
+      { id: 'casio_1', title: 'Casio F-91W — срочно', cat: 'Одежда и часы', shape: 'watch', col: '#1E293B', price: 1100, mkt: 1550, desc: 'Легендарная классика, подсветка, секундомер.', defect: 'Царапина на экране' },
+      { id: 'casio_2', title: 'Casio F-91W (новые)', cat: 'Одежда и часы', shape: 'watch', col: '#0F172A', price: 1650, mkt: 1550, desc: 'Оригинал в плёнке, с биркой и гарантией.', defect: '' },
+      { id: 'carhartt', title: 'Carhartt WIP Шапка', cat: 'Одежда и часы', shape: 'clothes', col: '#D97706', price: 1200, mkt: 1600, desc: 'Оригинал, тёплая, классический логотип.', defect: 'Лёгкие катышки' },
+      { id: 'af1', title: 'Nike Air Force 1 Low', cat: 'Одежда и часы', shape: 'shoe', col: '#475569', price: 5400, mkt: 7000, desc: 'Белая классика, размер 42, натуральная кожа.', defect: 'Заломы на носках' },
+      { id: 'nb574', title: 'New Balance 574', cat: 'Одежда и часы', shape: 'shoe', col: '#64748B', price: 6800, mkt: 8400, desc: 'Серые замшевые, размер 43, очень удобные.', defect: '' },
+      { id: 'rayban', title: 'Ray-Ban Wayfarer', cat: 'Одежда и часы', shape: 'clothes', col: '#111827', price: 7900, mkt: 9800, desc: 'Поляризация, Италия, оригинальный чехол.', defect: 'Мелкая царапина на линзе' },
+      { id: 'tnf', title: 'The North Face Nuptse 700', cat: 'Одежда и часы', shape: 'clothes', col: '#0F172A', price: 16500, mkt: 20500, desc: 'Размер L, гусиный пух, тёплый, оригинал.', defect: 'Маленький прожог на рукаве' },
+      { id: 'tissot', title: 'Tissot PRX Quartz', cat: 'Одежда и часы', shape: 'watch', col: '#1D4ED8', price: 28500, mkt: 33500, desc: 'Швейцария, сапфировое стекло, синий циферблат.', defect: 'Потёртости на застёжке' },
+
+      // Инструмент (6)
+      { id: 'bosch_bits', title: 'Bosch X-Line (33 пр.)', cat: 'Инструмент', shape: 'tool', col: '#0D9488', price: 1150, mkt: 1600, desc: 'Набор бит и свёрел в прочном кейсе.', defect: 'Нет двух бит PH2' },
+      { id: 'ombra', title: 'Ombra Набор ключей 82 пр.', cat: 'Инструмент', shape: 'tool', col: '#475569', price: 1600, mkt: 2300, desc: 'Хром-ванадий, для авто и дома.', defect: 'Нет головки на 10' },
+      { id: 'makita', title: 'Makita DF333D Шуруповёрт', cat: 'Инструмент', shape: 'tool', col: '#0D9488', price: 4900, mkt: 6300, desc: '12V, 2 аккумулятора, кейс, зарядное.', defect: 'Один АКБ держит слабо' },
+      { id: 'bosch_gbh', title: 'Bosch GBH 2-26 Перфоратор', cat: 'Инструмент', shape: 'tool', col: '#1D4ED8', price: 9800, mkt: 12200, desc: '830 Вт, SDS-plus, оригинал Германия.', defect: 'Искрят щётки' },
+      { id: 'yamaha', title: 'Yamaha F310 Гитара', cat: 'Инструмент', shape: 'tool', col: '#D97706', price: 11500, mkt: 14500, desc: 'Отличный звонкий звук, чехол в подарок.', defect: 'Нужна замена струн' },
+      { id: 'karcher', title: 'Karcher K5 Мойка', cat: 'Инструмент', shape: 'tool', col: '#CA8A04', price: 21500, mkt: 26000, desc: '145 бар, 2100 Вт, мощная мойка для авто.', defect: 'Подтекает пистолет' }
+    ];
+
+    // 100% Гарантированные студийные SVG-картинки
+    const svgCache = {};
+    function getItemSvg(item) {
+      if (svgCache[item.id]) return svgCache[item.id];
+      const c = item.col || '#0077FF';
+      const sh = item.shape || 'tool';
+      let art = '';
+      if (sh === 'phone') {
+        art = `<rect x="148" y="28" width="104" height="176" rx="18" fill="${c}" stroke="#0F172A" stroke-width="4"/><rect x="156" y="38" width="88" height="156" rx="12" fill="#0F172A"/><circle cx="176" cy="58" r="7" fill="#38BDF8"/><circle cx="176" cy="78" r="7" fill="#38BDF8"/>`;
+      } else if (sh === 'car') {
+        art = `<rect x="64" y="114" width="272" height="54" rx="14" fill="${c}" stroke="#0F172A" stroke-width="4"/><path d="M108 114 L142 66 L258 66 L292 114 Z" fill="${c}" stroke="#0F172A" stroke-width="4"/><path d="M122 110 L148 74 L252 74 L278 110 Z" fill="#BAE6FD"/><circle cx="122" cy="170" r="24" fill="#0F172A"/><circle cx="122" cy="170" r="11" fill="#CBD5E1"/><circle cx="278" cy="170" r="24" fill="#0F172A"/><circle cx="278" cy="170" r="11" fill="#CBD5E1"/>`;
+      } else if (sh === 'house') {
+        art = `<polygon points="84,110 200,32 316,110" fill="${c}" stroke="#0F172A" stroke-width="4"/><rect x="108" y="110" width="184" height="92" fill="#fff" stroke="#0F172A" stroke-width="4"/><rect x="178" y="148" width="44" height="54" fill="${c}"/><rect x="126" y="128" width="34" height="34" fill="#BAE6FD" stroke="#0F172A" stroke-width="2"/><rect x="240" y="128" width="34" height="34" fill="#BAE6FD" stroke="#0F172A" stroke-width="2"/>`;
+      } else if (sh === 'scooter' || sh === 'bike') {
+        art = `<path d="M110 166 L256 166 L282 54 L252 50" fill="none" stroke="${c}" stroke-width="9" stroke-linecap="round"/><circle cx="110" cy="172" r="24" fill="#0F172A"/><circle cx="110" cy="172" r="10" fill="#CBD5E1"/><circle cx="274" cy="172" r="24" fill="#0F172A"/><circle cx="274" cy="172" r="10" fill="#CBD5E1"/>`;
+      } else if (sh === 'laptop') {
+        art = `<rect x="96" y="48" width="208" height="128" rx="10" fill="${c}" stroke="#0F172A" stroke-width="4"/><rect x="106" y="58" width="188" height="108" fill="#0F172A"/><rect x="74" y="176" width="252" height="14" rx="6" fill="#94A3B8" stroke="#0F172A" stroke-width="3"/>`;
+      } else if (sh === 'watch') {
+        art = `<rect x="178" y="24" width="44" height="184" rx="10" fill="#334155"/><circle cx="200" cy="116" r="48" fill="${c}" stroke="#0F172A" stroke-width="4"/><circle cx="200" cy="116" r="38" fill="#fff"/><path d="M200 116 L200 90 M200 116 L220 124" stroke="#0F172A" stroke-width="4" stroke-linecap="round"/>`;
+      } else {
+        const ico = { earbuds:'🎧', mouse:'🖱️', speaker:'🔊', gamepad:'🎮', console:'🎮', shoe:'👟', clothes:'🧥', tool:'🔧' }[sh] || '📦';
+        art = `<rect x="112" y="46" width="176" height="136" rx="26" fill="${c}" stroke="#0F172A" stroke-width="4"/><text x="200" y="132" font-size="64" text-anchor="middle">${ico}</text>`;
+      }
+      const titleSafe = (item.title || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').slice(0, 30);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 280"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="100%" stop-color="#E2E8F0"/></linearGradient></defs><rect width="400" height="280" fill="url(#g)"/><ellipse cx="200" cy="206" rx="110" ry="14" fill="rgba(15,23,42,0.1)"/>${art}<rect x="18" y="226" width="364" height="38" rx="10" fill="rgba(255,255,255,0.92)"/><text x="200" y="250" font-family="Arial,sans-serif" font-size="14" font-weight="800" fill="#1A1D21" text-anchor="middle">${titleSafe}</text></svg>`;
+      const uri = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+      svgCache[item.id] = uri;
+      return uri;
+    }
+
+    // =========================================================================
+    // 4. СОСТОЯНИЕ И HTTPS-СИНХРОНИЗАЦИЯ (FIREBASE RTDB / NTFY.SH / BC)
+    // =========================================================================
+    const DB_KEY = 'avitoperekup_v10_db';
+    const FB_URL_KEY = 'avitoperekup_v10_fburl';
+    const NTFY_TOPIC = 'avitoperekup_v10_global_sync_67';
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('avitoperekup_v10_bc') : null;
+
+    let shared = { users: {}, chats: {}, gifts: {} };
+    let fbUrl = EMBEDDED_FB_URL || SafeStorage.get(FB_URL_KEY) || '';
+    let currentUser = null; // { nick, isAdmin }
+    let pState = null;
+    let listings = [];
+    let authMode = 'login';
+    let currentTab = 'market';
+    let currentCat = 'Все';
+    let msgSub = 'sellers';
+    let activeChatId = null;
+    let activeModalId = null;
+    let activeSellId = null;
+    let admTab = 'players';
+    let admChatId = null;
+    let syncTimer = null;
+    const typingWatchdogs = {};
+    const usedReplies = new Set();
+
+    const fmt = (n) => Math.round(n || 0).toLocaleString('ru-RU') + ' ₽';
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+    const uid = () => Math.random().toString(36).slice(2, 10);
+
+    function toast(msg, type = 'info') {
+      const box = document.getElementById('toast-box');
+      const bg = { ok: '#00B956', err: '#E11D48', warn: '#D97706', msg: '#0077FF', info: '#1E293B' }[type] || '#1E293B';
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.style.background = bg;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 250); }, 3200);
+    }
+
+    function loadSharedLocal() {
+      try {
+        const raw = SafeStorage.get(DB_KEY);
+        if (raw) shared = Object.assign({ users: {}, chats: {}, gifts: {} }, JSON.parse(raw));
+      } catch {}
+    }
+
+    function saveSharedLocal() {
+      SafeStorage.set(DB_KEY, JSON.stringify(shared));
+      if (bc) try { bc.postMessage({ type: 'SYNC', data: shared }); } catch {}
+    }
+
+    async function pushCloud(path, data) {
+      saveSharedLocal();
+      const base = (fbUrl || '').replace(/\/+$/, '');
+      if (base) {
+        try {
+          await fetch(`${base}/${path}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+          });
+        } catch {}
+      } else {
+        try {
+          await fetch(`https://ntfy.sh/${NTFY_TOPIC}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain' },
+            body: JSON.stringify({ path, data, ts: Date.now() })
+          });
+        } catch {}
+      }
+    }
+
+    async function pullCloud() {
+      const base = (fbUrl || '').replace(/\/+$/, '');
+      if (base) {
+        try {
+          const r = await fetch(`${base}.json`);
+          if (r.ok) {
+            const d = await r.json();
+            if (d) {
+              if (d.users) shared.users = Object.assign(shared.users, d.users);
+              if (d.chats) shared.chats = Object.assign(shared.chats, d.chats);
+              if (d.gifts) shared.gifts = Object.assign(shared.gifts, d.gifts);
+              saveSharedLocal();
+              onCloudUpdate();
+            }
+            setSyncBadge('🟢 Firebase');
+            return;
+          }
+        } catch {}
+      } else {
+        try {
+          const r = await fetch(`https://ntfy.sh/${NTFY_TOPIC}/json?poll=1&since=30m`);
+          if (r.ok) {
+            const txt = await r.text();
+            txt.split('\n').filter(Boolean).forEach(line => {
+              try {
+                const ev = JSON.parse(line);
+                if (ev.message) {
+                  const p = JSON.parse(ev.message);
+                  if (p.path && p.data) {
+                    const [col, id] = p.path.split('/');
+                    if (col && id && shared[col]) shared[col][id] = p.data;
+                  }
+                }
+              } catch {}
+            });
+            saveSharedLocal();
+            onCloudUpdate();
+            setSyncBadge('🟡 ntfy.sh');
+            return;
+          }
+        } catch {}
+      }
+      setSyncBadge('⚪ Local');
+    }
+
+    function setSyncBadge(txt) {
+      const b = document.getElementById('adm-sync-badge');
+      if (b) b.textContent = txt;
+    }
+
+    if (bc) {
+      bc.onmessage = (e) => {
+        if (e.data?.type === 'SYNC') {
+          shared = e.data.data;
+          onCloudUpdate();
+        }
+      };
+    }
+
+    function onCloudUpdate() {
+      if (!currentUser) return;
+      if (currentUser.isAdmin) {
+        renderAdmin();
+      } else if (pState) {
+        // Проверяем подарки/выдачу денег от админа
+        const gift = shared.gifts[pState.nick];
+        if (gift && gift.ts > (pState.lastGiftTs || 0)) {
+          pState.lastGiftTs = gift.ts;
+          pState.balance = Math.max(0, pState.balance + gift.amount);
+          savePlayer();
+          toast(`${gift.amount >= 0 ? '💸' : '📉'} ${gift.comment || 'Изменение баланса'}: ${gift.amount >= 0 ? '+' : ''}${fmt(gift.amount)}`, gift.amount >= 0 ? 'ok' : 'warn');
+          SoundFX.cash();
+        }
+        updateHeader();
+        if (currentTab === 'messages') renderMessenger();
+      }
+    }
+
+    // =========================================================================
+    // 5. ГЕНЕРАЦИЯ ВИТРИНЫ (56 ТОВАРОВ, 64 УНИКАЛЬНЫХ ПРОДАВЦА)
+    // =========================================================================
+    function buildListings() {
+      listings = ITEMS_56.map((it, i) => {
+        const sName = SELLERS_64[i % SELLERS_64.length];
+        const parts = sName.split(' ');
+        const init = (parts[0][0] + (parts[1]?.[0] || '')).toUpperCase();
+        const arch = ARCHETYPES[i % ARCHETYPES.length];
+        const minPrice = roundSmartPrice(it.price * (1 - arch.maxDisc), it.price);
+        return {
+          ...it,
+          district: DISTRICTS[i % DISTRICTS.length],
+          currentPrice: it.price,
+          minPrice,
+          realValue: it.defect ? roundSmartPrice(it.mkt * 0.78, it.mkt) : it.mkt,
+          seller: {
+            name: sName, init, color: AV_COLORS[i % AV_COLORS.length],
+            arch: arch.id, label: arch.label, hideDefect: arch.hideDefect,
+            rating: Number((3.9 + (i % 12) * 0.1).toFixed(1)),
+            reviews: [
+              { author: SELLERS_64[(i + 13) % SELLERS_64.length].split(' ')[0], stars: arch.id === 'toxic' ? 3 : 5, text: arch.id === 'toxic' ? 'Резкий в общении, но товар живой.' : 'Всё чётко, договорились быстро!' },
+              { author: SELLERS_64[(i + 27) % SELLERS_64.length].split(' ')[0], stars: it.defect ? 4 : 5, text: it.defect ? 'Проверяйте внимательнее на месте.' : 'Отличный продавец, рекомендую.' }
+            ]
+          },
+          sold: false
+        };
+      });
+    }
+
+    // =========================================================================
+    // 6. АВТОРИЗАЦИЯ И СЕКРЕТНЫЙ ВХОД (телепуз / 67)
+    // =========================================================================
+    function setAuthMode(m) {
+      authMode = m;
+      document.getElementById('auth-tab-login').classList.toggle('active', m === 'login');
+      document.getElementById('auth-tab-reg').classList.toggle('active', m === 'register');
+      document.getElementById('auth-city-field').classList.toggle('hidden', m !== 'register');
+      document.getElementById('auth-btn').textContent = m === 'login' ? 'Войти' : 'Зарегистрироваться (+2 000 ₽)';
+      document.getElementById('auth-err').classList.add('hidden');
+    }
+
+    async function handleAuth(e) {
+      e.preventDefault();
+      const nick = document.getElementById('auth-nick').value.trim();
+      const pass = document.getElementById('auth-pass').value.trim();
+      const city = document.getElementById('auth-city').value.trim() || 'Москва';
+      const err = document.getElementById('auth-err');
+      err.classList.add('hidden');
+
+      if (!nick || !pass) return;
+
+      // Секретная админ-панель: телепуз / 67
+      if (nick.toLowerCase() === 'телепуз' && pass === '67') {
+        currentUser = { nick: 'телепуз', isAdmin: true };
+        document.getElementById('auth-screen').classList.add('hidden');
+        document.getElementById('admin-app').classList.remove('hidden');
+        document.getElementById('fb-url-inp').value = fbUrl;
+        renderAdmin();
+        startSyncLoop();
+        toast('Добро пожаловать в Админ-панель!', 'ok');
+        return;
+      }
+
+      const existing = shared.users[nick];
+      if (authMode === 'login') {
+        if (!existing || existing.pass !== pass) {
+          err.textContent = 'Неверный ник или пароль. Если вы впервые — нажмите «Регистрация».';
+          err.classList.remove('hidden');
+          return;
+        }
+        loadPlayer(nick, existing);
+      } else {
+        if (existing || nick.toLowerCase() === 'телепуз') {
+          err.textContent = 'Этот ник уже занят.';
+          err.classList.remove('hidden');
+          return;
+        }
+        const u = { nick, pass, city, balance: 2000, rating: 5.0, rank: 'Новичок', lastSeen: Date.now() };
+        shared.users[nick] = u;
+        await pushCloud(`users/${encodeURIComponent(nick)}`, u);
+        loadPlayer(nick, u);
+      }
+
+      currentUser = { nick, isAdmin: false };
+      buildListings();
+      document.getElementById('auth-screen').classList.add('hidden');
+      document.getElementById('player-app').classList.remove('hidden');
+      renderCats();
+      updateHeader();
+      renderMarket();
+      renderInventory();
+      renderProfile();
+      startSyncLoop();
+    }
+
+    function loadPlayer(nick, u) {
+      const raw = SafeStorage.get(`ap_v10_p_${nick}`);
+      if (raw) { try { pState = JSON.parse(raw); return; } catch {} }
+      pState = {
+        nick, city: u.city || 'Москва', balance: u.balance ?? 2000, rating: 5.0, day: 1,
+        profit: 0, sales: 0, inv: [], buyers: [], lastGiftTs: 0,
+        av: { style: 'boss', acc: 'glasses' },
+        reviews: [{ author: 'АвитоПерекуп', stars: 5, text: 'Добро пожаловать! Начните с бюджетных лотов до 2 000 ₽.' }]
+      };
+      savePlayer();
+    }
+
+    function savePlayer() {
+      if (!pState) return;
+      SafeStorage.set(`ap_v10_p_${pState.nick}`, JSON.stringify(pState));
+      const u = shared.users[pState.nick] || { nick: pState.nick, pass: '' };
+      u.balance = pState.balance;
+      u.rating = pState.rating;
+      u.city = pState.city;
+      u.rank = getRank(pState.profit);
+      u.lastSeen = Date.now();
+      shared.users[pState.nick] = u;
+      pushCloud(`users/${encodeURIComponent(pState.nick)}`, u);
+    }
+
+    function logout() {
+      clearInterval(syncTimer);
+      currentUser = null; pState = null;
+      document.getElementById('player-app').classList.add('hidden');
+      document.getElementById('admin-app').classList.add('hidden');
+      document.getElementById('auth-screen').classList.remove('hidden');
+      document.getElementById('auth-pass').value = '';
+    }
+
+    function startSyncLoop() {
+      clearInterval(syncTimer);
+      pullCloud();
+      syncTimer = setInterval(pullCloud, 4500);
+    }
+
+    // =========================================================================
+    // 7. ИНТЕРФЕЙС ИГРОКА: ЛЕНТА, ПОКУПКА, СКЛАД, ПРОФИЛЬ
+    // =========================================================================
+    function getRank(profit) {
+      let r = RANKS[0].name;
+      RANKS.forEach(x => { if (profit >= x.min) r = x.name; });
+      return r;
+    }
+
+    function updateHeader() {
+      if (!pState) return;
+      document.getElementById('hdr-bal').textContent = fmt(pState.balance);
+      document.getElementById('hdr-day').textContent = pState.day;
+      document.getElementById('hdr-rating').textContent = pState.rating.toFixed(1);
+      document.getElementById('hdr-rank').textContent = getRank(pState.profit);
+      document.getElementById('dt-inv').textContent = pState.inv.length;
+
+      const sUnread = Object.values(shared.chats).filter(c => c.playerNick === pState.nick && c.unreadPlayer).length;
+      const bUnread = pState.buyers.filter(b => b.unread && !b.closed).length;
+      const tot = sUnread + bUnread;
+
+      [['dt-unread', tot], ['mt-unread', tot], ['st-s-cnt', sUnread], ['st-b-cnt', bUnread]].forEach(([id, n]) => {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = n; el.classList.toggle('hidden', n === 0); }
+      });
+
+      document.getElementById('softlock-banner').classList.toggle('hidden', !(pState.balance < 900 && pState.inv.length === 0));
+    }
+
+    function switchTab(t) {
+      SoundFX.click();
+      currentTab = t;
+      ['market', 'messages', 'inventory', 'profile'].forEach(x => {
+        document.getElementById(`view-${x}`).classList.toggle('hidden', x !== t);
+        document.getElementById(`dt-${x}`).classList.toggle('active', x === t);
+        document.getElementById(`mt-${x}`).classList.toggle('active', x === t);
+      });
+      if (t === 'messages') renderMessenger();
+      if (t === 'inventory') renderInventory();
+      if (t === 'profile') renderProfile();
+    }
+
+    function renderCats() {
+      document.getElementById('cat-row').innerHTML = CATEGORIES.map(c =>
+        `<button class="cat-btn ${c === currentCat ? 'active' : ''}" onclick="setCat('${c}')">${c}</button>`
+      ).join('');
+    }
+    function setCat(c) { SoundFX.click(); currentCat = c; renderCats(); renderMarket(); }
+
+    function chatKey(listingId) { return `${pState.nick}__${listingId}`.replace(/[^a-zA-Zа-яА-Я0-9_]/g, '_'); }
+    function getPrice(item) {
+      const c = shared.chats[chatKey(item.id)];
+      return c ? c.price : item.currentPrice;
+    }
+
+    function renderMarket() {
+      const q = (document.getElementById('search-inp').value || '').toLowerCase().trim();
+      const aff = document.getElementById('flt-aff').checked;
+      const sort = document.getElementById('flt-sort').value;
+      let arr = listings.filter(i => !i.sold);
+      if (currentCat !== 'Все') arr = arr.filter(i => i.cat === currentCat);
+      if (aff) arr = arr.filter(i => getPrice(i) <= pState.balance);
+      if (q) arr = arr.filter(i => i.title.toLowerCase().includes(q) || i.cat.toLowerCase().includes(q));
+      if (sort === 'asc') arr.sort((a, b) => getPrice(a) - getPrice(b));
+      if (sort === 'desc') arr.sort((a, b) => getPrice(b) - getPrice(a));
+      if (sort === 'deal') arr.sort((a, b) => (getPrice(a) / a.mkt) - (getPrice(b) / b.mkt));
+
+      document.getElementById('market-cnt').textContent = `Найдено: ${arr.length}`;
+      document.getElementById('market-grid').innerHTML = arr.map(it => {
+        const pr = getPrice(it);
+        const diff = Math.round(((pr - it.mkt) / it.mkt) * 100);
+        return `
+          <div class="item-card" onclick="openItem('${it.id}')">
+            <div class="item-img-wrap">
+              <img src="${getItemSvg(it)}" alt="${it.title}" />
+              <span class="tag tag-cat">${it.cat}</span>
+              ${diff <= -12 ? `<span class="tag tag-deal">${diff}%</span>` : ''}
+            </div>
+            <div class="item-body">
+              <div>
+                <div class="item-title">${it.title}</div>
+                <div class="item-price ${pr <= pState.balance ? '' : 'unaff'}">${fmt(pr)}</div>
+                <div class="item-meta">Рынок ~${fmt(it.mkt)} • ${it.district}</div>
+              </div>
+              <div class="item-seller">
+                <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                  <span class="av-sm" style="background:${it.seller.color};">${it.seller.init}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${it.seller.name}</span>
+                </div>
+                <b style="color:var(--amber);flex-shrink:0;">★ ${it.seller.rating.toFixed(1)}</b>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openItem(id) {
+      const it = listings.find(x => x.id === id); if (!it) return;
+      SoundFX.click();
+      activeModalId = id;
+      const pr = getPrice(it);
+      document.getElementById('mi-img').src = getItemSvg(it);
+      document.getElementById('mi-cat').textContent = it.cat;
+      document.getElementById('mi-title').textContent = it.title;
+      document.getElementById('mi-price').textContent = fmt(pr);
+      document.getElementById('mi-mkt').textContent = `Рынок: ~${fmt(it.mkt)}`;
+      document.getElementById('mi-dist').textContent = `📍 ${it.district}`;
+      document.getElementById('mi-desc').textContent = it.desc;
+      const av = document.getElementById('mi-sav');
+      av.style.background = it.seller.color; av.textContent = it.seller.init;
+      document.getElementById('mi-sname').textContent = it.seller.name;
+      document.getElementById('mi-smeta').textContent = `★ ${it.seller.rating.toFixed(1)} • ${it.seller.label}`;
+
+      const ch = shared.chats[chatKey(id)];
+      const buyBtn = document.getElementById('mi-buy');
+      if (ch?.blocked) { buyBtn.disabled = true; buyBtn.textContent = 'Вы в ЧС'; }
+      else if (pr > pState.balance) { buyBtn.disabled = true; buyBtn.textContent = `Не хватает`; }
+      else { buyBtn.disabled = false; buyBtn.textContent = `Купить за ${fmt(pr)}`; }
+      document.getElementById('m-item').classList.remove('hidden');
+    }
+
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+    function openSellerFromModal() {
+      const it = listings.find(x => x.id === activeModalId);
+      if (it) showSellerModal(it.seller);
+    }
+
+    function showSellerModal(s) {
+      const av = document.getElementById('ms-av');
+      av.style.background = s.color; av.textContent = s.init;
+      document.getElementById('ms-name').textContent = s.name;
+      document.getElementById('ms-meta').textContent = `★ ${s.rating.toFixed(1)} • ${s.label}`;
+      document.getElementById('ms-revs').innerHTML = s.reviews.map(r => `
+        <div style="background:var(--bg);padding:9px 11px;border-radius:10px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;font-weight:700;"><span>${r.author}</span><span style="color:var(--amber);">${'★'.repeat(r.stars)}</span></div>
+          <p style="margin-top:3px;color:#475569;">${r.text}</p>
+        </div>
+      `).join('');
+      document.getElementById('m-seller').classList.remove('hidden');
+    }
+
+    function buyListing(id) {
+      const it = listings.find(x => x.id === id);
+      if (!it || it.sold) return;
+      const pr = getPrice(it);
+      if (pr > pState.balance) return toast('Недостаточно средств!', 'err');
+      pState.balance -= pr;
+      it.sold = true;
+      const owned = {
+        id: uid(), itemId: it.id, title: it.title, cat: it.cat, shape: it.shape, col: it.col,
+        paid: pr, mkt: it.mkt, realVal: it.realValue, defect: it.defect,
+        repaired: false, repCost: roundSmartPrice(it.mkt * 0.12, it.mkt),
+        cleaned: false, listed: false, listPrice: 0, hideDef: false
+      };
+      pState.inv.unshift(owned);
+      savePlayer();
+      closeModal('m-item');
+      updateHeader();
+      renderMarket();
+      renderInventory();
+      SoundFX.cash();
+
+      const ok = owned.realVal >= pr;
+      document.getElementById('ins-hdr').style.background = ok ? 'var(--green)' : 'var(--red)';
+      document.getElementById('ins-ico').textContent = ok ? '🔥' : '😬';
+      document.getElementById('ins-ttl').textContent = ok ? 'Отличная покупка!' : 'Обнаружен нюанс!';
+      document.getElementById('ins-paid').textContent = fmt(pr);
+      document.getElementById('ins-val').textContent = fmt(owned.realVal);
+      document.getElementById('ins-def').innerHTML = owned.defect
+        ? `<div style="background:var(--red-bg);color:var(--red);padding:9px;border-radius:10px;font-weight:700;">⚠️ ${owned.defect}</div>`
+        : `<div style="background:var(--green-bg);color:#047857;padding:9px;border-radius:10px;font-weight:700;">✔ Скрытых дефектов не найдено</div>`;
+      document.getElementById('m-inspect').classList.remove('hidden');
+    }
+
+    // =========================================================================
+    // 8. ЧАТЫ ИГРОКА + ЖИВОЙ ЛОКАЛЬНЫЙ ИИ С ТОЧНЫМ ПАРСЕРОМ ЦЕН И WATCHDOG
+    // =========================================================================
+    async function startChatFromModal() {
+      const it = listings.find(x => x.id === activeModalId); if (!it) return;
+      const cid = chatKey(it.id);
+      if (!shared.chats[cid]) {
+        const ch = {
+          id: cid, playerNick: pState.nick, listingId: it.id, itemTitle: it.title,
+          sellerName: it.seller.name, sellerInit: it.seller.init, sellerColor: it.seller.color,
+          sellerArch: it.seller.arch, hideDefect: it.seller.hideDefect, defect: it.defect,
+          price: it.currentPrice, minPrice: it.minPrice, irritation: 0, blocked: false,
+          adminControl: false, unreadPlayer: false,
+          messages: [{ role: 'seller', text: `Привет! По «${it.title}» актуально. Пиши, что интересует.`, ts: Date.now() }]
+        };
+        shared.chats[cid] = ch;
+        await pushCloud(`chats/${cid}`, ch);
+      }
+      closeModal('m-item');
+      switchTab('messages');
+      setMsgSub('sellers');
+      openChat(cid);
+    }
+
+    function setMsgSub(s) {
+      msgSub = s; activeChatId = null;
+      document.getElementById('st-sellers').classList.toggle('active', s === 'sellers');
+      document.getElementById('st-buyers').classList.toggle('active', s === 'buyers');
+      renderMessenger();
+    }
+
+    function renderMessenger() {
+      const list = document.getElementById('thread-list');
+      if (msgSub === 'sellers') {
+        const arr = Object.values(shared.chats).filter(c => c.playerNick === pState.nick);
+        list.innerHTML = arr.length === 0
+          ? `<div style="padding:24px;text-align:center;font-size:12px;color:var(--muted);">Вы ещё не писали продавцам.</div>`
+          : arr.map(c => `
+            <div class="thread-item ${c.id === activeChatId ? 'active' : ''}" onclick="openChat('${c.id}')">
+              <div class="av-md" style="background:${c.sellerColor};">${c.sellerInit}</div>
+              <div style="flex:1;min-width:0;">
+                <div style="display:flex;justify-content:space-between;gap:6px;">
+                  <b style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.sellerName}</b>
+                  <b style="font-size:12px;color:var(--green);flex-shrink:0;">${fmt(c.price)}</b>
+                </div>
+                <div style="font-size:11px;color:var(--blue);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.itemTitle}</div>
+                <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.messages[c.messages.length - 1]?.text || ''}</div>
+              </div>
+            </div>
+          `).join('');
+      } else {
+        const arr = pState.buyers;
+        list.innerHTML = arr.length === 0
+          ? `<div style="padding:24px;text-align:center;font-size:12px;color:var(--muted);">Выставите товар со склада — покупатели напишут сами!</div>`
+          : arr.map(b => `
+            <div class="thread-item ${b.id === activeChatId ? 'active' : ''}" onclick="openChat('${b.id}')">
+              <div class="av-md" style="background:${b.color};">${b.init}</div>
+              <div style="flex:1;min-width:0;">
+                <div style="display:flex;justify-content:space-between;gap:6px;">
+                  <b style="font-size:13px;">${b.name}</b>
+                  <b style="font-size:12px;color:var(--green);">${fmt(b.offer)}</b>
+                </div>
+                <div style="font-size:11px;color:var(--blue);font-weight:600;">${b.itemTitle}</div>
+                <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${b.messages[b.messages.length - 1]?.text || ''}</div>
+              </div>
+            </div>
+          `).join('');
+      }
+      renderActiveChat();
+    }
+
+    function openChat(id) {
+      activeChatId = id;
+      if (msgSub === 'sellers') {
+        const c = shared.chats[id];
+        if (c && c.unreadPlayer) { c.unreadPlayer = false; pushCloud(`chats/${id}`, c); }
+      } else {
+        const b = pState.buyers.find(x => x.id === id);
+        if (b && b.unread) { b.unread = false; savePlayer(); }
+      }
+      if (window.innerWidth < 768) {
+        document.getElementById('msg-sidebar').classList.add('hidden');
+        document.getElementById('msg-pane').classList.add('open');
+      }
+      updateHeader();
+      renderMessenger();
+    }
+
+    function closeMobileChat() {
+      document.getElementById('msg-sidebar').classList.remove('hidden');
+      document.getElementById('msg-pane').classList.remove('open');
+    }
+
+    function setIrrUI(v, blocked) {
+      const val = Math.max(0, Math.min(100, v || 0));
+      const cfg = blocked || val >= 100 ? ['В бешенстве / ЧС ⛔', '#E11D48']
+        : val >= 65 ? ['На грани 🤬', '#E11D48']
+        : val >= 35 ? ['Раздражён 😠', '#D97706']
+        : ['Спокоен 😌', '#00B956'];
+      document.getElementById('irr-lbl').textContent = cfg[0];
+      document.getElementById('irr-lbl').style.color = cfg[1];
+      document.getElementById('irr-pct').textContent = `${val}%`;
+      const f = document.getElementById('irr-fill');
+      f.style.width = `${val}%`; f.style.background = cfg[1];
+    }
+
+    function renderActiveChat() {
+      const emp = document.getElementById('msg-empty'), act = document.getElementById('msg-active');
+      if (!activeChatId) { emp.classList.remove('hidden'); act.classList.add('hidden'); return; }
+
+      if (msgSub === 'sellers') {
+        const c = shared.chats[activeChatId];
+        if (!c) { emp.classList.remove('hidden'); act.classList.add('hidden'); return; }
+        emp.classList.add('hidden'); act.classList.remove('hidden');
+        document.getElementById('chat-peer').innerHTML = `
+          <div class="av-md" style="background:${c.sellerColor};">${c.sellerInit}</div>
+          <div style="min-width:0;"><b style="font-size:13px;">${c.sellerName}</b><div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.itemTitle}</div></div>
+        `;
+        setIrrUI(c.irritation, c.blocked);
+        document.getElementById('blocked-bar').classList.toggle('hidden', !c.blocked);
+
+        const canBuy = !c.blocked && c.price <= pState.balance;
+        document.getElementById('deal-bar').innerHTML = `
+          <span style="font-size:12px;">Цена: <b style="font-size:14px;">${fmt(c.price)}</b></span>
+          <button class="btn btn-green btn-sm" ${canBuy ? '' : 'disabled'} onclick="buyListing('${c.listingId}')">${c.blocked ? '⛔ В ЧС' : `Купить за ${fmt(c.price)}`}</button>
+        `;
+        const box = document.getElementById('chat-msgs');
+        box.innerHTML = c.messages.map(m =>
+          `<div class="bubble-row ${m.role === 'player' ? 'me' : 'them'}"><div class="bubble ${m.role === 'player' ? 'me' : 'them'}">${m.text}</div></div>`
+        ).join('');
+        box.scrollTop = box.scrollHeight;
+
+        // Адекватные быстрые кнопки торга (-10% и -20%)
+        const p10 = roundSmartPrice(c.price * 0.9, c.price);
+        const p20 = roundSmartPrice(c.price * 0.8, c.price);
+        document.getElementById('quick-row').innerHTML = c.blocked ? '' : `
+          <button class="quick-btn" onclick="quickMsg('Есть скрытые дефекты или ремонты?')">Про дефекты</button>
+          <button class="quick-btn" onclick="quickMsg('За ${fmt(p10)} отдадите сегодня?')">Торг ${fmt(p10)}</button>
+          <button class="quick-btn" onclick="quickMsg('Давай за ${fmt(p20)} прямо сейчас заберу')">Торг ${fmt(p20)}</button>
+          <button class="quick-btn danger" onclick="quickMsg('Ты чё охуел за такой ценник? Пошёл нахуй!')">🤬 Нахамить</button>
+        `;
+        document.getElementById('chat-inp').disabled = c.blocked;
+        document.getElementById('chat-send').disabled = c.blocked;
+      } else {
+        const b = pState.buyers.find(x => x.id === activeChatId);
+        if (!b) { emp.classList.remove('hidden'); act.classList.add('hidden'); return; }
+        emp.classList.add('hidden'); act.classList.remove('hidden');
+        document.getElementById('chat-peer').innerHTML = `
+          <div class="av-md" style="background:${b.color};">${b.init}</div>
+          <div style="min-width:0;"><b style="font-size:13px;">${b.name}</b><div style="font-size:11px;color:var(--muted);">${b.itemTitle}</div></div>
+        `;
+        setIrrUI(b.irritation || 0, b.closed);
+        document.getElementById('blocked-bar').classList.add('hidden');
+        document.getElementById('deal-bar').innerHTML = b.closed
+          ? `<span style="font-size:12px;color:var(--muted);">Диалог завершён</span>`
+          : `<span style="font-size:12px;">Предлагает: <b style="color:var(--green);font-size:14px;">${fmt(b.offer)}</b></span>
+             <button class="btn btn-green btn-sm" onclick="sellToBuyer('${b.id}')">💰 Продать</button>`;
+        const box = document.getElementById('chat-msgs');
+        box.innerHTML = b.messages.map(m =>
+          `<div class="bubble-row ${m.role === 'player' ? 'me' : 'them'}"><div class="bubble ${m.role === 'player' ? 'me' : 'them'}">${m.text}</div></div>`
+        ).join('');
+        box.scrollTop = box.scrollHeight;
+        document.getElementById('quick-row').innerHTML = b.closed ? '' : `
+          <button class="quick-btn" onclick="quickMsg('Цена окончательная, без торга!')">Без торга</button>
+          <button class="quick-btn" onclick="quickMsg('Давай за ${fmt(roundSmartPrice(b.offer * 1.1, b.offer))}')">Поднять цену</button>
+        `;
+        document.getElementById('chat-inp').disabled = b.closed;
+        document.getElementById('chat-send').disabled = b.closed;
+      }
+    }
+
+    function openPeerProfile() {
+      if (msgSub === 'sellers' && activeChatId) {
+        const c = shared.chats[activeChatId];
+        const it = listings.find(x => x.id === c?.listingId);
+        if (it) showSellerModal(it.seller);
+      }
+    }
+
+    function quickMsg(txt) {
+      document.getElementById('chat-inp').value = txt;
+      sendPlayerMsg(new Event('submit'));
+    }
+
+    function hasSwear(t) {
+      return /(хуй|хуя|хуе|хуё|пизд|еба|ёба|ебл|ебу|бляд|блят|бля\b|сука|нахуй|нахер|пидор|гандон|мудак|дебил|долбоеб|уеб|уёб|пошёл на|пошел на|иди на)/i.test(t);
+    }
+
+    function pickFresh(pool) {
+      const fresh = pool.filter(x => !usedReplies.has(x));
+      const res = fresh.length ? pick(fresh) : pick(pool);
+      usedReplies.add(res);
+      if (usedReplies.size > 40) usedReplies.clear();
+      return res;
+    }
+
+    function buildSellerReply(c, text) {
+      // 1) Мат / хамство
+      if (hasSwear(text)) {
+        const d = rand(38, 52);
+        const block = (c.irritation + d) >= 100;
+        if (block) return { text: pickFresh(['Да пошёл ты нахуй, хамло! Летишь в ЧС!', 'Всё, заебал! Заблокировал тебя, удачи!']), irr: d, block: true };
+        const up = roundSmartPrice(c.price * 1.12, c.price);
+        return { text: pickFresh([`Ты чё блять так разговариваешь?! Сам иди нахуй! За такой базар цена теперь ${fmt(up)}!`, `Слышь, умник, прикрой рот! Ещё слово — и в ЧС!`]), irr: d, newPrice: up };
+      }
+
+      // 2) ТОЧНЫЙ ПАРСЕР ЦЕНЫ
+      const offer = parseOfferPrice(text, c.price, c.itemTitle);
+      if (offer !== null) {
+        if (offer >= c.price) {
+          return { text: pickFresh([`О, по рукам! Забирай за ${fmt(c.price)}, жми кнопку «Купить»!`, `Отлично, ${fmt(c.price)} меня полностью устраивает!`]), irr: -10 };
+        }
+        if (offer >= c.minPrice) {
+          return { text: pickFresh([`Ладно, уговорил! Отдам за ${fmt(offer)}, но если заберёшь сегодня.`, `По рукам, скину до ${fmt(offer)}. Можешь оформлять!`]), irr: -5, newPrice: offer };
+        }
+        if (offer >= c.minPrice * 0.65) {
+          const mid = Math.max(c.minPrice, roundSmartPrice((offer + c.price) / 2, c.price));
+          return { text: pickFresh([`За ${fmt(offer)} маловато, давай посередине — ${fmt(mid)} и расходимся.`, `Не, ${fmt(offer)} не вариант, край ${fmt(mid)}.`]), irr: 10, newPrice: mid < c.price ? mid : null };
+        }
+        return { text: pickFresh([`Ты серьёзно ${fmt(offer)} предлагаешь?! Минимум ${fmt(c.minPrice)}, за копейки не отдам!`, `Не смеши с ценой ${fmt(offer)}! Ниже ${fmt(c.minPrice)} даже не пиши.`]), irr: 25 };
+      }
+
+      // 3) Вопрос про дефекты
+      if (/дефект|косяк|ремонт|битый|крашен|пробег|состоян|нюанс/i.test(text)) {
+        if (!c.defect) return { text: pickFresh(['Вообще без косяков, всё родное, любые проверки!', 'Состояние идеал, ничего не ремонтировалось.']), irr: 0 };
+        if (c.hideDefect) return { text: pickFresh(['Да всё там чётко, работает как часы, приезжай смотри.', 'Я не мастер, у меня всё работало без проблем.']), irr: 5 };
+        return { text: pickFresh([`Чтобы без сюрпризов: ${c.defect.toLowerCase()}. В остальном порядок.`, `Честно скажу — ${c.defect.toLowerCase()}, поэтому и цена адекватная.`]), irr: -5 };
+      }
+
+      // 4) Приветствие / доставка / общее
+      if (/привет|здаров|здравств|добрый|актуальн/i.test(text)) {
+        return { text: pickFresh([`Привет! Да, ${c.itemTitle} в наличии, готов показать сегодня.`, `Добрый день, актуально! Когда удобно глянуть?`]), irr: -5 };
+      }
+      return { text: pickFresh(['Да, всё актуально. Надумаешь брать — пиши!', 'Могу сегодня вечером показать, удобно?', 'Всё как в описании, приезжай проверяй.']), irr: 0 };
+    }
+
+    function sendPlayerMsg(e) {
+      e.preventDefault();
+      const inp = document.getElementById('chat-inp');
+      const text = inp.value.trim();
+      if (!text || !activeChatId) return;
+      inp.value = '';
+
+      if (msgSub === 'sellers') {
+        const c = shared.chats[activeChatId];
+        if (!c || c.blocked) return;
+        c.messages.push({ role: 'player', text, ts: Date.now() });
+        renderActiveChat();
+        SoundFX.send();
+        pushCloud(`chats/${c.id}`, c);
+
+        // Если админ НЕ перехватил чат — отвечает локальный ИИ с watchdog-таймером!
+        if (!c.adminControl) {
+          const cid = c.id;
+          let replied = false;
+          document.getElementById('typing-box').classList.remove('hidden');
+
+          const deliver = () => {
+            if (replied) return;
+            replied = true;
+            clearTimeout(typingWatchdogs[cid]);
+            const ch = shared.chats[cid];
+            if (!ch || ch.adminControl) { document.getElementById('typing-box').classList.add('hidden'); return; }
+            const r = buildSellerReply(ch, text);
+            ch.irritation = Math.max(0, Math.min(100, (ch.irritation || 0) + (r.irr || 0)));
+            if (ch.irritation >= 100 || r.block) { ch.blocked = true; ch.irritation = 100; }
+            if (r.newPrice && !ch.blocked) ch.price = r.newPrice;
+            ch.messages.push({ role: 'seller', text: r.text, ts: Date.now() });
+            document.getElementById('typing-box').classList.add('hidden');
+            renderMessenger();
+            renderMarket();
+            if (ch.blocked) SoundFX.angry(); else SoundFX.incoming();
+            pushCloud(`chats/${ch.id}`, ch);
+          };
+
+          setTimeout(deliver, rand(650, 1050));
+          clearTimeout(typingWatchdogs[cid]);
+          typingWatchdogs[cid] = setTimeout(deliver, 3500);
+        }
+      } else {
+        const b = pState.buyers.find(x => x.id === activeChatId);
+        if (!b || b.closed) return;
+        b.messages.push({ role: 'player', text });
+        renderActiveChat();
+        SoundFX.send();
+
+        // Ответ ИИ-покупателя с тем же точным парсером цен
+        setTimeout(() => {
+          if (hasSwear(text)) {
+            b.closed = true; b.irritation = 100;
+            b.messages.push({ role: 'buyer', text: 'Сам иди нахуй, хамло! Хрен ты это продашь!' });
+            SoundFX.angry();
+          } else {
+            const ask = parseOfferPrice(text, b.offer, b.itemTitle);
+            if (ask !== null) {
+              if (ask <= b.maxBudget) {
+                b.offer = ask;
+                b.messages.push({ role: 'buyer', text: `Ладно, ${fmt(ask)} потяну! Жми «Продать», забираю!` });
+              } else {
+                b.offer = Math.min(b.maxBudget, roundSmartPrice((b.offer + b.maxBudget) / 2, b.offer));
+                b.messages.push({ role: 'buyer', text: `Не, ${fmt(ask)} дорого для меня. Максимум дам ${fmt(b.offer)}!` });
+              }
+            } else {
+              const bump = Math.min(b.maxBudget, roundSmartPrice(b.offer * 1.06, b.offer));
+              b.offer = bump;
+              b.messages.push({ role: 'buyer', text: `Ну давай край ${fmt(bump)}, сегодня приеду заберу!` });
+            }
+            SoundFX.incoming();
+          }
+          savePlayer();
+          renderMessenger();
+        }, 700);
+      }
+    }
+
+    // =========================================================================
+    // 9. СКЛАД, ПРОДАЖА БЕЗ ОВЕРПРАЙСА, ПРОФИЛЬ
+    // =========================================================================
+    function renderInventory() {
+      const emp = document.getElementById('inv-empty'), grid = document.getElementById('inv-grid');
+      if (!pState.inv.length) { emp.classList.remove('hidden'); grid.innerHTML = ''; return; }
+      emp.classList.add('hidden');
+      grid.innerHTML = pState.inv.map(it => {
+        const cleanCost = roundSmartPrice(it.mkt * 0.04, it.mkt);
+        const hasDef = it.defect && !it.repaired;
+        return `
+          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;gap:10px;">
+              <img src="${getItemSvg({ id: it.itemId, title: it.title, shape: it.shape, col: it.col })}" style="width:76px;height:76px;border-radius:10px;object-fit:cover;flex-shrink:0;" />
+              <div style="flex:1;min-width:0;">
+                <b style="font-size:13.5px;">${it.title}</b>
+                <div style="font-size:12px;color:var(--muted);margin-top:3px;">Куплено: <b>${fmt(it.paid)}</b> • Оценка: <b style="color:var(--green);">${fmt(it.realVal)}</b></div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
+                  ${it.listed ? `<span style="background:#EFF6FF;color:var(--blue);font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;">В продаже: ${fmt(it.listPrice)}</span>` : ''}
+                  ${hasDef ? `<span style="background:var(--red-bg);color:var(--red);font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;">⚠️ ${it.defect}</span>` : `<span style="background:var(--green-bg);color:#047857;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;">✔ Без дефектов</span>`}
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;border-top:1px solid #F1F5F9;padding-top:8px;">
+              ${!it.cleaned && !it.listed ? `<button class="btn btn-soft btn-sm" onclick="cleanItem('${it.id}',${cleanCost})">✨ Чистка (-${fmt(cleanCost)})</button>` : ''}
+              ${hasDef && !it.listed ? `<button class="btn btn-amber btn-sm" onclick="repairItem('${it.id}')">🔧 Ремонт (-${fmt(it.repCost)})</button>` : ''}
+              ${!it.listed ? `<button class="btn btn-blue btn-sm" onclick="openSell('${it.id}')">📢 Продать</button>` : `<button class="btn btn-soft btn-sm" onclick="openSell('${it.id}')">✏️ Цена</button><button class="btn btn-soft btn-sm" onclick="unlistItem('${it.id}')">Снять</button>`}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function cleanItem(id, cost) {
+      const it = pState.inv.find(x => x.id === id);
+      if (!it || pState.balance < cost) return toast('Не хватает денег!', 'err');
+      pState.balance -= cost; it.cleaned = true; it.paid += cost;
+      it.realVal = roundSmartPrice(it.realVal * 1.14, it.mkt);
+      savePlayer(); updateHeader(); renderInventory(); SoundFX.cash();
+    }
+
+    function repairItem(id) {
+      const it = pState.inv.find(x => x.id === id);
+      if (!it || pState.balance < it.repCost) return toast('Не хватает денег!', 'err');
+      pState.balance -= it.repCost; it.repaired = true; it.paid += it.repCost;
+      it.realVal = roundSmartPrice(it.mkt * 1.05, it.mkt);
+      savePlayer(); updateHeader(); renderInventory(); SoundFX.cash();
+    }
+
+    function openSell(id) {
+      const it = pState.inv.find(x => x.id === id); if (!it) return;
+      activeSellId = id;
+      document.getElementById('sell-name').textContent = it.title;
+      document.getElementById('sell-price').value = it.listed ? it.listPrice : roundSmartPrice(it.realVal * 1.12, it.realVal);
+      document.getElementById('sell-def-opt').classList.toggle('hidden', !(it.defect && !it.repaired));
+      updateSellIndicator();
+      document.getElementById('m-sell').classList.remove('hidden');
+    }
+
+    function updateSellIndicator() {
+      const it = pState.inv.find(x => x.id === activeSellId); if (!it) return;
+      const p = parseInt(document.getElementById('sell-price').value, 10) || 0;
+      const ratio = p / it.realVal;
+      const el = document.getElementById('sell-ind');
+      if (ratio <= 1.02) { el.textContent = '🟢 Отличная цена — купят очень быстро!'; el.style.color = '#047857'; }
+      else if (ratio <= 1.2) { el.textContent = '🔵 Рыночная цена — хороший спрос и торг.'; el.style.color = '#1D4ED8'; }
+      else if (ratio <= 1.35) { el.textContent = '🟠 Дороговато — покупатели будут жёстко торговаться.'; el.style.color = '#B45309'; }
+      else { el.textContent = '🔴 Оверпрайс! За такую цену никто не купит.'; el.style.color = '#E11D48'; }
+    }
+
+    function confirmSell() {
+      const it = pState.inv.find(x => x.id === activeSellId); if (!it) return;
+      const p = parseInt(document.getElementById('sell-price').value, 10);
+      if (!p || p < 50) return;
+      const strat = document.querySelector('input[name="sstrat"]:checked')?.value || 'honest';
+      it.listed = true; it.listPrice = p; it.hideDef = strat === 'hide';
+      closeModal('m-sell');
+      savePlayer(); renderInventory();
+      toast('Объявление опубликовано!', 'ok');
+      setTimeout(() => spawnBuyer(it), 1800);
+    }
+
+    function unlistItem(id) {
+      const it = pState.inv.find(x => x.id === id);
+      if (it) { it.listed = false; savePlayer(); renderInventory(); }
+    }
+
+    function spawnBuyer(forceIt = null) {
+      if (!pState) return;
+      const listed = pState.inv.filter(i => i.listed);
+      if (!listed.length) return;
+      const it = forceIt || pick(listed);
+      const ratio = it.listPrice / it.realVal;
+      // Фикс оверпрайса: > 1.35x никто не покупает
+      if (ratio > 1.35) {
+        toast(`😅 По «${it.title}» тишина — цена слишком завышена!`, 'warn');
+        return;
+      }
+      const name = pick(SELLERS_64);
+      const maxB = roundSmartPrice(it.realVal * (it.hideDef ? 1.24 : 1.18), it.realVal);
+      const startOff = Math.min(it.listPrice, roundSmartPrice(maxB * (0.82 + Math.random() * 0.14), it.realVal));
+      pState.buyers.unshift({
+        id: uid(), invId: it.id, itemTitle: it.title, name, init: name[0], color: pick(AV_COLORS),
+        offer: startOff, maxBudget: maxB, unread: true, closed: false, irritation: 0,
+        messages: [{ role: 'buyer', text: `Привет! Заберу «${it.title}» сегодня за ${fmt(startOff)}, по рукам?` }]
+      });
+      savePlayer(); updateHeader(); SoundFX.incoming();
+      toast(`💬 ${name} написал по «${it.title}»!`, 'msg');
+    }
+
+    function boostSales() {
+      if (!pState.inv.some(i => i.listed)) return toast('Сначала выставите товар на продажу!', 'warn');
+      spawnBuyer();
+    }
+
+    function sellToBuyer(bid) {
+      const b = pState.buyers.find(x => x.id === bid); if (!b || b.closed) return;
+      const idx = pState.inv.findIndex(x => x.id === b.invId); if (idx === -1) return;
+      const it = pState.inv.splice(idx, 1)[0];
+      const prof = b.offer - it.paid;
+      pState.balance += b.offer; pState.profit += prof; pState.sales += 1;
+      b.closed = true;
+      if (it.hideDef && Math.random() < 0.65) {
+        pState.rating = Math.max(1.5, Number((pState.rating - 0.4).toFixed(1)));
+        pState.reviews.unshift({ author: b.name, stars: 1, text: `Скрыл дефект у «${it.title}»!` });
+      } else {
+        pState.reviews.unshift({ author: b.name, stars: 5, text: `Отличный продавец! Купил «${it.title}», всё супер!` });
+      }
+      savePlayer(); updateHeader(); renderInventory(); renderMessenger(); renderProfile();
+      SoundFX.cash();
+      toast(`Продано за ${fmt(b.offer)}! Прибыль: ${prof >= 0 ? '+' : ''}${fmt(prof)}`, 'ok');
+    }
+
+    function nextDay() {
+      pState.day += 1;
+      const ev = pick(DAILY_EVENTS);
+      document.getElementById('event-text').textContent = `День ${pState.day}: ${ev.text}`;
+      document.getElementById('event-banner').classList.remove('hidden');
+      savePlayer(); updateHeader(); SoundFX.click();
+      if (pState.inv.some(i => i.listed)) spawnBuyer();
+    }
+
+    function doCourier() {
+      pState.balance += 1200; pState.day += 1;
+      savePlayer(); updateHeader(); renderMarket(); SoundFX.cash();
+      toast('Смена курьером завершена (+1 200 ₽)!', 'ok');
+    }
+
+    function renderProfile() {
+      if (!pState) return;
+      document.getElementById('st-profit').textContent = `${pState.profit >= 0 ? '+' : ''}${fmt(pState.profit)}`;
+      document.getElementById('st-sales').textContent = pState.sales;
+      document.getElementById('st-rating').textContent = `${pState.rating.toFixed(1)} ★`;
+      document.getElementById('st-rank').textContent = getRank(pState.profit);
+      document.getElementById('prof-city').value = pState.city;
+      document.getElementById('av-style').value = pState.av.style;
+      document.getElementById('av-acc').value = pState.av.acc;
+      drawAvatar();
+      document.getElementById('prof-reviews').innerHTML = pState.reviews.map(r => `
+        <div style="background:var(--bg);padding:9px 11px;border-radius:10px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;font-weight:700;"><span>${r.author}</span><span style="color:var(--amber);">${'★'.repeat(r.stars)}</span></div>
+          <p style="margin-top:3px;color:#475569;">${r.text}</p>
+        </div>
+      `).join('');
+    }
+
+    function drawAvatar() {
+      const c = document.getElementById('av-canvas'); if (!c || !pState) return;
+      const ctx = c.getContext('2d');
+      pState.av.style = document.getElementById('av-style').value;
+      pState.av.acc = document.getElementById('av-acc').value;
+      ctx.fillStyle = '#0077FF'; ctx.fillRect(0, 0, 120, 120);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (pState.av.style === 'initials') {
+        ctx.fillStyle = '#fff'; ctx.font = '800 40px Arial';
+        ctx.fillText(pState.nick.slice(0, 2).toUpperCase(), 60, 64);
+      } else {
+        ctx.font = '54px sans-serif';
+        ctx.fillText({ boss:'🤵', ninja:'🥷', fox:'🦊', cat:'🐱' }[pState.av.style] || '🤵', 60, 64);
+      }
+      if (pState.av.acc !== 'none') {
+        ctx.font = '26px sans-serif';
+        ctx.fillText({ glasses:'😎', crown:'👑', bolt:'⚡' }[pState.av.acc] || '', 94, 96);
+      }
+    }
+
+    function randomAvatar() {
+      document.getElementById('av-style').value = pick(['initials', 'boss', 'ninja', 'fox', 'cat']);
+      document.getElementById('av-acc').value = pick(['none', 'glasses', 'crown', 'bolt']);
+      drawAvatar();
+    }
+
+    function saveProfile() {
+      pState.city = document.getElementById('prof-city').value.trim() || 'Москва';
+      savePlayer(); toast('Профиль сохранён!', 'ok');
+    }
+
+    function toggleSound() {
+      const on = SoundFX.toggle();
+      document.getElementById('btn-sound').textContent = on ? '🔊' : '🔇';
+      document.getElementById('adm-sound').textContent = on ? '🔊' : '🔇';
+    }
+
+    // =========================================================================
+    // 10. АДМИН-ПАНЕЛЬ (телепуз / 67): ДЕНЬГИ, ЧАТЫ, СВЯЗЬ, ЭКСПОРТ
+    // =========================================================================
+    function switchAdminTab(t) {
+      admTab = t;
+      ['players', 'chats', 'sync'].forEach(x => {
+        document.getElementById(`av-${x}`).classList.toggle('hidden', x !== t);
+        document.getElementById(`at-${x}`).classList.toggle('active', x === t);
+      });
+      renderAdmin();
+    }
+
+    function renderAdmin() {
+      const players = Object.values(shared.users);
+      const chats = Object.values(shared.chats);
+      document.getElementById('adm-p-cnt').textContent = players.length;
+      document.getElementById('adm-c-cnt').textContent = chats.length;
+
+      // Игроки и деньги
+      document.getElementById('adm-players-list').innerHTML = players.length === 0
+        ? `<div class="card" style="text-align:center;color:var(--muted);">Пока нет зарегистрированных игроков.</div>`
+        : players.map(u => {
+            const online = (Date.now() - (u.lastSeen || 0)) < 60000;
+            const idSafe = encodeURIComponent(u.nick);
+            return `
+              <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <div>
+                    <b style="font-size:15px;">${online ? '🟢' : '⚪'} ${u.nick}</b>
+                    <div style="font-size:11px;color:var(--muted);">${u.city || 'Москва'} • ${u.rank || 'Новичок'}</div>
+                  </div>
+                  <b style="font-size:16px;color:var(--green);">${fmt(u.balance)}</b>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  ${[1000, 5000, 10000, 50000, 100000, 1000000].map(a =>
+                    `<button class="btn btn-green btn-sm" onclick="admGive('${u.nick}',${a})">+${a >= 1000000 ? '1М' : (a/1000)+'к'}</button>`
+                  ).join('')}
+                  <button class="btn btn-red btn-sm" onclick="admGive('${u.nick}',-1000)">-1к</button>
+                  <button class="btn btn-red btn-sm" onclick="admGive('${u.nick}',-10000)">-10к</button>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <input id="amt_${idSafe}" class="input" type="number" placeholder="Сумма" style="width:100px;padding:6px 8px;font-size:12px;" />
+                  <input id="cmt_${idSafe}" class="input" type="text" placeholder="Комментарий игроку" style="flex:1;padding:6px 8px;font-size:12px;" />
+                  <button class="btn btn-blue btn-sm" onclick="admGiveCustom('${u.nick}')">Выдать</button>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+      // Чаты игроков
+      document.getElementById('adm-chat-list').innerHTML = chats.length === 0
+        ? `<div style="padding:20px;text-align:center;font-size:12px;color:var(--muted);">Пока нет активных чатов.</div>`
+        : chats.map(c => `
+          <div class="thread-item ${c.id === admChatId ? 'active' : ''}" onclick="openAdmChat('${c.id}')">
+            <div class="av-md" style="background:${c.sellerColor};">${c.sellerInit}</div>
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;justify-content:space-between;font-size:12px;">
+                <b>👤 ${c.playerNick}</b>
+                <span>${c.adminControl ? '✋ Вы' : '🤖 ИИ'}</span>
+              </div>
+              <div style="font-size:11px;color:var(--blue);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.sellerName} • ${c.itemTitle}</div>
+              <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.messages[c.messages.length - 1]?.text || ''}</div>
+            </div>
+          </div>
+        `).join('');
+
+      renderAdmActiveChat();
+    }
+
+    async function admGive(nick, amount, comment = 'Бонус от администратора') {
+      const u = shared.users[nick]; if (!u) return;
+      u.balance = Math.max(0, (u.balance || 0) + amount);
+      const gift = { amount, comment, ts: Date.now() };
+      shared.gifts[nick] = gift;
+      await pushCloud(`users/${encodeURIComponent(nick)}`, u);
+      await pushCloud(`gifts/${encodeURIComponent(nick)}`, gift);
+      renderAdmin();
+      toast(`Игроку ${nick}: ${amount >= 0 ? '+' : ''}${fmt(amount)}`, 'ok');
+    }
+
+    function admGiveCustom(nick) {
+      const idSafe = encodeURIComponent(nick);
+      const amt = parseInt(document.getElementById(`amt_${idSafe}`).value, 10);
+      const cmt = document.getElementById(`cmt_${idSafe}`).value.trim() || 'Перевод от админа';
+      if (!amt) return toast('Введите сумму!', 'err');
+      admGive(nick, amt, cmt);
+    }
+
+    function openAdmChat(cid) {
+      admChatId = cid;
+      if (window.innerWidth < 768) {
+        document.getElementById('adm-chat-sidebar').classList.add('hidden');
+        document.getElementById('adm-chat-pane').classList.add('open');
+      }
+      renderAdmin();
+    }
+
+    function admMobileBack() {
+      document.getElementById('adm-chat-sidebar').classList.remove('hidden');
+      document.getElementById('adm-chat-pane').classList.remove('open');
+    }
+
+    function renderAdmActiveChat() {
+      const emp = document.getElementById('adm-chat-empty'), act = document.getElementById('adm-chat-active');
+      const c = shared.chats[admChatId];
+      if (!c) { emp.classList.remove('hidden'); act.classList.add('hidden'); return; }
+      emp.classList.add('hidden'); act.classList.remove('hidden');
+
+      document.getElementById('ac-title').textContent = `${c.playerNick} → ${c.sellerName}`;
+      document.getElementById('ac-sub').textContent = c.itemTitle;
+      document.getElementById('ac-mode-btn').textContent = c.adminControl ? '🤖 Вернуть ИИ' : '✋ Подключиться';
+      document.getElementById('ac-price').value = c.price;
+      document.getElementById('ac-irr').value = c.irritation || 0;
+      document.getElementById('ac-irr-val').textContent = `${c.irritation || 0}%`;
+      document.getElementById('ac-blk-btn').textContent = c.blocked ? '✅ Разбан' : '⛔ ЧС';
+
+      const box = document.getElementById('ac-msgs');
+      box.innerHTML = c.messages.map(m =>
+        `<div class="bubble-row ${m.role === 'seller' ? 'me' : 'them'}"><div class="bubble ${m.role === 'seller' ? 'me' : 'them'}">${m.text}</div></div>`
+      ).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function admToggleTakeover() {
+      const c = shared.chats[admChatId]; if (!c) return;
+      c.adminControl = !c.adminControl;
+      await pushCloud(`chats/${c.id}`, c);
+      renderAdmin();
+      toast(c.adminControl ? '✋ Вы перехватили чат!' : '🤖 Чат возвращён ИИ', 'info');
+    }
+
+    async function admSendMsg(e) {
+      e.preventDefault();
+      const c = shared.chats[admChatId]; if (!c) return;
+      const inp = document.getElementById('ac-inp');
+      const text = inp.value.trim(); if (!text) return;
+      inp.value = '';
+      c.adminControl = true;
+      c.unreadPlayer = true;
+      c.messages.push({ role: 'seller', text, ts: Date.now() });
+      renderAdmActiveChat();
+      SoundFX.send();
+      await pushCloud(`chats/${c.id}`, c);
+    }
+
+    async function admSetPrice() {
+      const c = shared.chats[admChatId]; if (!c) return;
+      const p = parseInt(document.getElementById('ac-price').value, 10);
+      if (p > 0) { c.price = p; await pushCloud(`chats/${c.id}`, c); toast(`Цена изменена на ${fmt(p)}`, 'ok'); }
+    }
+
+    async function admSetIrr(v) {
+      const c = shared.chats[admChatId]; if (!c) return;
+      c.irritation = parseInt(v, 10);
+      document.getElementById('ac-irr-val').textContent = `${c.irritation}%`;
+      await pushCloud(`chats/${c.id}`, c);
+    }
+
+    async function admToggleBlock() {
+      const c = shared.chats[admChatId]; if (!c) return;
+      c.blocked = !c.blocked;
+      if (c.blocked) c.irritation = 100;
+      await pushCloud(`chats/${c.id}`, c);
+      renderAdmActiveChat();
+    }
+
+    function saveFbUrl() {
+      fbUrl = document.getElementById('fb-url-inp').value.trim().replace(/\/+$/, '');
+      SafeStorage.set(FB_URL_KEY, fbUrl);
+      toast('Firebase URL сохранён!', 'ok');
+      pullCloud();
+    }
+
+    async function testConnection() {
+      const res = document.getElementById('sync-test-res');
+      res.textContent = '⏳ Проверка связи...';
+      const base = (fbUrl || '').replace(/\/+$/, '');
+      try {
+        if (base) {
+          const r = await fetch(`${base}/ping.json`, { method: 'PUT', body: JSON.stringify(Date.now()) });
+          if (r.ok) { res.style.color = '#00B956'; res.textContent = '🟢 Firebase RTDB работает отлично!'; return; }
+        }
+        const r2 = await fetch(`https://ntfy.sh/${NTFY_TOPIC}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'ping' });
+        if (r2.ok) { res.style.color = '#D97706'; res.textContent = '🟡 Резервный канал ntfy.sh доступен!'; return; }
+        throw new Error();
+      } catch {
+        res.style.color = '#E11D48';
+        res.textContent = '🔴 Нет ответа. Проверьте интернет или укажите Firebase RTDB URL.';
+      }
+    }
+
+    function downloadCleanIndex() {
+      let html = PRISTINE_HTML;
+      if (fbUrl) {
+        html = html.replace(
+          /\/\*__FB_URL__\*\/[\s\S]*?\/\*__END_FB_URL__\*\//,
+          `/*__FB_URL__*/ ${JSON.stringify(fbUrl)} /*__END_FB_URL__*/`
+        );
+      }
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'index.html';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast('Чистый index.html скачан!', 'ok');
+    }
+
+    // Старт
+    loadSharedLocal();
+  </script></body></html>
